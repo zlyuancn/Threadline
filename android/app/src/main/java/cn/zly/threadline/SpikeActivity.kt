@@ -1,6 +1,7 @@
 package cn.zly.threadline
 
 import android.app.Activity
+import android.content.Intent
 import android.os.Bundle
 import android.text.InputType
 import android.util.Log
@@ -27,6 +28,9 @@ class SpikeActivity : Activity() {
     @Volatile
     private var forward: Forward? = null
 
+    /** A0.3 的两条别名转发（127.0.0.2 / 127.0.0.5），供两个 WebView 各连一个入口。 */
+    private val aliasForwards = mutableListOf<Forward>()
+
     private lateinit var serverHost: EditText
     private lateinit var serverPort: EditText
     private lateinit var username: EditText
@@ -45,15 +49,16 @@ class SpikeActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(32, 32, 32, 32)
         }
-        serverHost = field(root, "SSH 主机（公网端口）", "")
-        serverPort = field(root, "SSH 端口", "22", InputType.TYPE_CLASS_NUMBER)
-        username = field(root, "用户名", "")
+        // A0 试验台：其余参数预填，只留密码由使用者输入（凭据不进仓库、不进日志）。
+        serverHost = field(root, "SSH 主机", "192.168.28.100")
+        serverPort = field(root, "SSH 端口", "33305", InputType.TYPE_CLASS_NUMBER)
+        username = field(root, "用户名", "root")
         password = field(root, "密码", "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
-        fingerprint = field(root, "已信任指纹（首次留空，会回显待确认指纹）", "")
+        fingerprint = field(root, "已信任指纹（首次留空，会自动填入待确认指纹）", "")
         listenHost = field(root, "本地监听地址", "127.0.0.1")
         listenPort = field(root, "本地监听端口", "8123", InputType.TYPE_CLASS_NUMBER)
-        remoteHost = field(root, "远端目标地址", "192.168.1.1")
-        remotePort = field(root, "远端目标端口", "8123", InputType.TYPE_CLASS_NUMBER)
+        remoteHost = field(root, "远端目标地址", "192.168.28.213")
+        remotePort = field(root, "远端目标端口", "18080", InputType.TYPE_CLASS_NUMBER)
 
         root.addView(Button(this).apply {
             text = "启动转发"
@@ -66,6 +71,16 @@ class SpikeActivity : Activity() {
         root.addView(Button(this).apply {
             text = "停止"
             setOnClickListener { stop() }
+        })
+        root.addView(Button(this).apply {
+            text = "启动两条别名转发（.2:8124 / .5:8125）"
+            setOnClickListener { startAliasPair() }
+        })
+        root.addView(Button(this).apply {
+            text = "打开内置浏览器（两个 WebView）"
+            setOnClickListener {
+                startActivity(Intent(this@SpikeActivity, WebSpikeActivity::class.java))
+            }
         })
 
         output = TextView(this).apply {
@@ -117,6 +132,8 @@ class SpikeActivity : Activity() {
             } catch (e: MobileException.NeedsTrust) {
                 // 首次连接：把指纹显示出来让用户和 `ssh` 命令行比对，确认后填进输入框再启动。
                 log("需要确认主机指纹：${e.fingerprint}")
+                runOnUiThread { fingerprint.setText(e.fingerprint) }
+                log("指纹已自动填入，核对无误后再点一次「启动转发」")
             } catch (e: MobileException.FingerprintMismatch) {
                 log("指纹不一致，拒绝连接（记录 ${e.trusted}，实测 ${e.observed}）")
             } catch (e: Throwable) {
@@ -136,7 +153,47 @@ class SpikeActivity : Activity() {
 
     private fun stop() {
         forward?.stop()
+        aliasForwards.forEach { it.stop() }
         log("stop 已发出")
+    }
+
+    /**
+     * A0.3：同一台服务器、同一个目标，起两条入口地址不同的转发。
+     * 目的不是"两条隧道"，而是给两个 WebView 各一个独立 host，验证 cookie 按 host 隔离。
+     */
+    private fun startAliasPair() {
+        val pwd = password.text.toString()
+        val fp = fingerprint.text.toString().trim().ifBlank { null }
+        if (pwd.isEmpty()) {
+            log("先填密码")
+            return
+        }
+        io.execute {
+            listOf("127.0.0.2" to 8124, "127.0.0.5" to 8125).forEach { (host, port) ->
+                val req = ForwardRequest(
+                    serverHost = serverHost.text.toString().trim(),
+                    serverPort = serverPort.text.toString().trim().toUShort(),
+                    username = username.text.toString(),
+                    password = pwd,
+                    trustedFingerprint = fp,
+                    listenHost = host,
+                    listenPort = port.toUShort(),
+                    remoteHost = remoteHost.text.toString().trim(),
+                    remotePort = remotePort.text.toString().trim().toUShort(),
+                    keepaliveSecs = 30u,
+                )
+                try {
+                    val started = startForward(req)
+                    aliasForwards.add(started)
+                    log("started ${started.listenAddr()} state=${started.state()}")
+                } catch (e: MobileException.NeedsTrust) {
+                    log("$host 需要确认主机指纹：${e.fingerprint}")
+                    runOnUiThread { fingerprint.setText(e.fingerprint) }
+                } catch (e: Throwable) {
+                    log("$host:$port 失败：${e.message}")
+                }
+            }
+        }
     }
 
     private fun log(message: String) {
@@ -146,6 +203,7 @@ class SpikeActivity : Activity() {
 
     override fun onDestroy() {
         forward?.stop()
+        aliasForwards.forEach { it.stop() }
         io.shutdown()
         super.onDestroy()
     }

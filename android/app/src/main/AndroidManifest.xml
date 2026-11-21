@@ -10,6 +10,12 @@
         android:usesCleartextTraffic="false">
 
         <activity
+            android:name=".WebSpikeActivity"
+            android:exported="false"
+            android:label="Threadline Web Spike"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+
+        <activity
             android:name=".SpikeActivity"
             android:exported="true"
             android:theme="@android:style/Theme.Material.Light.DarkActionBar">
