@@ -502,3 +502,32 @@ Expected: 全绿；`verify.ps1` 仍是 ASCII-only（Windows PowerShell 5.1 读 A
    构建产物 `app-debug.apk` 里能看到 `lib/arm64-v8a/libtl_mobile.so`（6.33 MB）与 `libjnidispatch.so`（0.16 MB）。
 7. **UniFFI 生成的 Kotlin 绑定入库**（`android/app/src/main/java/uniffi/tl_mobile/tl_mobile.kt`），
    否则 clone 后 Gradle 直接编译失败；重生成命令见 Task A0.2 Step 2，参数照抄即可。
+
+## A0 真机验证记录（2026-11-21，Redmi K70E / Android 16 / SDK 36 / arm64-v8a）
+
+**结论：技术路线成立，A0 三项全过。**
+
+| 验收 | 结果 |
+|---|---|
+| `.so` 经 JNA 加载 + UniFFI 调用 | ✅ logcat `tl-mobile 0.4.0 (aarch64)` |
+| 首次连接核对主机密钥 | ✅ App 报出 `SHA256:b7oYvUZXEnf15wAJxyTcbSofKEHMTDk5QrdcBwDHl90`，与本机 `ssh` 握手抓到的逐字符一致 |
+| `-L` 真转发 | ✅ `started 127.0.0.1:8123 state=running`；手机侧 `GET /` 拿到目标机 `HTTP/1.1 200` + 页面正文 |
+| 回环别名 | ✅ `127.0.0.2` `127.0.0.5` 均可 bind；两条别名转发同时 `running` |
+| WebView + cookie 隔离 | ✅ WebView cookie 库里是两条独立 host 记录，不需要独立进程/数据目录 |
+
+**新踩的坑（后续直接绕）**：
+
+1. **HyperOS 的「USB 安装」「USB 调试（安全设置）」都要 SIM 卡**，无卡时打不开：
+   `adb install` 报 `INSTALL_FAILED_USER_RESTRICTED`；`pm install` 起初同样被拒，后来（同账号装过一次之后）
+   自行放行，属于**不稳定通道**——真机迭代不能依赖它，可靠路径是 push 到 `/sdcard/Download` 后手动点 APK。
+2. **没有「USB 调试（安全设置）」就没有 `input` 注入**：`adb shell input tap/text` 不可用，
+   所有表单输入必须人工。**spike 界面因此改成「参数预填、只留密码」**——这条习惯要带到所有的真机调试脚本里。
+3. **服务器是 OpenSSH 10.2p1 时，Windows 自带 `ssh-keyscan` 会报
+   `choose_kex: unsupported KEX method sntrup761x25519-sha512@openssh.com`**（客户端太老，不认识后量子 KEX），
+   但 `ssh` 本人握手正常；**russh 0.64 同样握手正常**——说明双方都退到了 `curve25519-sha256`。
+   结论：手机端不需要实现 sntrup761，不必为此焦虑。
+4. **断线不会被空闲检测到，但会被下一次活动检测到**：关 WiFi 后 `nc` 得 `Connection refused`（监听已被释放），
+   说明 `serve_listener` 已返回、状态转 `error`；**没有自动重连**，因为重退避在 `business::tunnel_runner`，
+   spike 没接。A1/A2 接 `Services` 时补上，并补测「飞行模式 30s → `backoff` → `running`」。
+5. **`adb exec-out run-as <pkg> cat app_webview/Default/Cookies | base64`** 是验证 cookie 归属的可靠手段
+   （debug 包可直接读私有目录，无需 root）。

@@ -8,7 +8,7 @@
 | 批次 | 状态 | 详情 |
 |---|---|---|
 | B7 收口（环境验证 + 安装实装） | 🚧 进行中 | `docs/TESTPLAN.md` |
-| 安卓端 A0–A5（`-L` + 内置浏览器） | 🚧 A0 进行中（构建侧已通，真机三项待验证） | `docs/plans/2026-11-19-android-client-design.md`、`docs/plans/2026-11-19-android-client-plan.md` |
+| 安卓端 A0–A5（`-L` + 内置浏览器） | 🚧 A0 已完成（2026-11-21 真机通过）；**先修设计文档再进 A1** | `docs/plans/2026-11-19-android-client-design.md`、`docs/plans/2026-11-19-android-client-plan.md` |
 | 服务器管理 P2 · 终端 | 🚧 代码侧完成（2026-11-19），真机待验 | `docs/plans/2026-11-19-server-terminal-design.md`、`docs/plans/2026-11-19-server-terminal-plan.md` |
 
 代码侧 B0–B6 已全部完成（见 `DONE.md`）。剩下的都是**只能在真机上做**的验证。
@@ -27,16 +27,31 @@ C 档（DNS 劫持）留后续。技术栈：Kotlin + Compose + Rust 共享核�
 - [x] **E2 交叉目标（2026-11-19 完成）**：`aarch64-linux-android` + `armv7-linux-androideabi`；`cargo-ndk 4.1.2`。
 - [x] **A0.1 交叉编译（2026-11-19 完成）**：`russh 0.64 + ring + tokio-rustls` 经 `cargo ndk` 编出 `libtl_mobile.so`
   （release 6.33 MB，APK 7.43 MB）——`ring` 的 C 部分在 NDK 下无阻碍，**不需要退 `aws-lc-rs`，也不需要退 sshj**。
-- [~] **A0.2 UniFFI 起一条 `-L`（构建侧完成）**：`crates/tl-mobile` 门面（`start_forward` / `Forward.state|stop|traffic|lastError`）
-  + Kotlin 绑定（`android/app/src/main/java/uniffi/tl_mobile/tl_mobile.kt`，生成物入库）+ spike APK 构建通过；
-  **剩真机**：装 `app-debug.apk` → 首次拿到指纹并核对 → `running` → 手机浏览器开 `127.0.0.1:8123` → 拔网 30s 回 `running`。
-  宿主机 `cargo test -p tl-mobile` 已绿（状态词与桌面一致）。
-  - 阻塞（**挂起中**）：`adb devices` 为空；2026-11-19 用户确认**暂时无法提供手机**，A0.2 真机三项与 A0.3 一并挂起，
-    恢复条件 = 用户给出可调试设备（开 USB 调试）+ 一台真实 SSH 服务器（家里 sshd 的公网端口）。
-    期间可做的不依赖手机的事：Keystore 桥（A1.3）、`atomic.rs` unix 分支、Compose 骨架、msocheck R7（A5.1）。
-- [ ] **A0.3 WebView 打回环别名**：未开始（依赖 A0.2 真机通过）。
+- [x] **A0.2 UniFFI 起一条 `-L`（2026-11-21 真机通过）**：`crates/tl-mobile` 门面（`start_forward` /
+  `Forward.state|stop|traffic|lastError`）+ Kotlin 绑定（`android/app/src/main/java/uniffi/tl_mobile/tl_mobile.kt`，生成物入库）
+  + spike APK。真机（Redmi K70E / Android 16 / arm64）实测：
+  - `libtl_mobile.so` 经 JNA 加载成功，`build_info()` 返回 `tl-mobile 0.4.0 (aarch64)`；
+  - 首次连接回显指纹 `SHA256:b7oYvUZXEnf15wAJxyTcbSofKEHMTDk5QrdcBwDHl90`，**与本机 `ssh` 握手抓到的一致**；
+  - 信任后 `started 127.0.0.1:8123 state=running`，手机侧 `GET /` 经 SSH 拿到目标页 `HTTP/1.1 200` + 页面正文。
+- [x] **A0.3 WebView 打回环别名（2026-11-21 真机通过）**：两条别名转发 `127.0.0.2:8124` / `127.0.0.5:8125`
+  同时 `running`；两个 WebView 各自加载，WebView cookie 库里是**两条独立 host 记录**，cookie 按 host 隔离成立，
+  不需要独立进程或独立数据目录。`127.0.0.2`–`127.0.0.5` 均可 `bind`。
+- [ ] **A0 遗留：断线不会自动恢复**（不是缺陷，是 spike 未接 keeper）：关 WiFi 后 `nc` 得 `Connection refused`，
+  端口已释放 → 会话断开**能被检测到**；但 `tl-mobile` 只跑了一次 `serve_listener`，重退避逻辑在
+  `business::tunnel_runner`。A1/A2 接 `Services` 时一并接入，届时补测「飞行模式 30s → `backoff` → `running`」。
+- [x] **A0 结论：技术路线成立**——`ring` 可交叉编译、UniFFI+JNA 在真机可用、`-L` 数据面可跑、回环别名+WebView 可用。
+  **不需要退 `aws-lc-rs`，也不需要翻案退 sshj。**
+- [ ] **设计文档修订（进 A1 之前必须先做）**：2026-11-21 真机体验暴露出的**产品形态缺陷**，不是实现问题：
+  - **术语**：统一为「服务器 / 隧道 / 应用（磁贴）」，用户可见处不再出现「端口转发」「入口」「forward」；
+  - **信息架构**：写清三层与首屏——首屏=应用磁贴（点=启动隧道+内置浏览器），第二层=隧道列表（状态角标+开关），
+    第三层=服务器与凭据；与桌面同构，差异只有「手机没有本机条目」；
+  - **首次接入**：定为「桌面生成二维码 → 手机扫 → 服务器+隧道+凭据一次性落地」（用户 2026-11-21 拍板）；
+    必须写清凭据跨设备路径（桌面 DPAPI 解密 → 二维码一次性包 → 手机 Keystore 重新加密）与威胁模型
+    （二维码被拍照=凭据泄露，靠一次性+短时效+提示"不要截屏"缓解，与决策 0004 单用户威胁模型一致）。
+  - 现状：spike 的裸表单（`SpikeActivity`）**只是验证工具**，不是产品界面，不得作为 UI 依据。
 - [ ] A1 骨架：`tl-core` 安卓分流已提前落地一部分（`interface` 在 `cfg(not(android))` 之外的模块已能交叉编译、
-  `secret` 给了明确报错的安卓分支）；剩下 Keystore 桥、`atomic.rs` 的 rename 分支、Compose 工程与前台服务。
+  `secret` 给了明确报错的安卓分支）；剩下 Keystore 桥、`atomic.rs` 的 rename 分支、Compose 工程与前台服务、
+  以及接 `Services` + `business::tunnel_runner`（keeper）让断线能自动恢复。
 - [ ] A2 转发管理：列表、增删改、启停、主机密钥确认、退避重连（复用现有模型）
 - [ ] A3 浏览器入口：WebView 宿主、回环别名开关、cookie 隔离验证、明文白名单
 - [ ] A4 前台服务：常驻通知、进程被杀恢复、Doze 引导、日志导出
@@ -351,9 +366,10 @@ C 档（DNS 劫持）留后续。技术栈：Kotlin + Compose + Rust 共享核�
 - **已真机验证**：真实 sshd 打通并跑通数据面（T-01）；主机密钥确认 → 信任 → 重新启动的完整用户流程。
 - **未做**：断线恢复与 keepalive 失效（T-06/T-09）、UAC 自启实测、零登录会话实测、卸载残留检查、
   本机程序接域名的真机链路。
-- **下一步**：安卓端 **A0 真机三项**（工具链与交叉编译已通，见「待办 → 安卓端」）：插手机开 USB 调试 →
-  `gradlew :app:assembleDebug` 产物 `android/app/build/outputs/apk/debug/app-debug.apk` → 装机核对指纹 → `running` →
-  浏览器开 `127.0.0.1:8123`；随后 A0.3 回环别名（`127.0.0.5` + 两个 WebView 的 cookie 隔离）。
+- **下一步**：安卓端 **A0 已完成**（2026-11-21 真机通过：`ring` 可交叉编译、UniFFI+JNA 可用、`-L` 真转发拿到页面、
+  回环别名 + WebView cookie 隔离成立）；**进 A1 之前先修订设计文档**——补「产品形态与术语」（服务器/隧道/应用三层、
+  首屏=应用磁贴）与「首次接入」（桌面二维码 → 手机扫码 → 凭据一次性落地），见「待办 → 安卓端」第一条。
+  spike 的裸表单（`SpikeActivity` / `WebSpikeActivity`）只是验证工具，不得当作产品界面依据。
   桌面侧并行先解决"安全软件白名单"（否则面板无法连外部 SSH），其余按「待办」逐条验证。
 - **拍板记录**：
   - 2026-11-19：**安卓端立项**——定位 B 档（App 内 `-L` + 内置 WebView，并让第三方 App 共用本地端口），

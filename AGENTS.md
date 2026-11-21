@@ -87,6 +87,10 @@ B0–B6 已完成并可运行：
 
 剩余 B7 全部是真机验证（真实 SSH 服务器转发、UAC 自启、零登录会话、安装器实装）。
 
-安卓端 A0（去风险 spike）构建侧已通：`tl-mobile` 交叉编译出 arm64 `.so`（含 `russh`+`ring`），
-UniFFI 生成 Kotlin 绑定，spike APK 可构建（7.4 MB）；**真机三项待验**（指纹 → `running` → 浏览器打开面板）。
-进度见 `docs/TODO.md`「待办 → 安卓端」。
+安卓端 **A0（去风险 spike）2026-11-21 真机通过**：`ring` 可交叉编译、UniFFI+JNA 在真机可用、
+`-L` 转发真拿到页面、`127.0.0.x` 回环别名可绑且 WebView cookie 按 host 隔离。
+技术路线成立，**不退 `aws-lc-rs`、不翻案 sshj**。下一步是**先修订设计文档**（术语「服务器/隧道/应用」三层、
+首屏=应用磁贴、首次接入=桌面二维码扫码带凭据），再进 A1。进度见 `docs/TODO.md`「待办 → 安卓端」。
+
+注意：`android/` 里的 `SpikeActivity` / `WebSpikeActivity` 是**验证工具，不是产品界面**，
+裸表单刻意暴露实现细节（监听地址、远端目标、指纹框），不得作为 UI 依据。
