@@ -18,7 +18,9 @@ use tl_protocol::{EndpointKind, RunMode, ServerDto, TunnelState, TunnelView};
 
 #[cfg(any(target_os = "android", test))]
 use crate::api::KeystoreCipher;
-use crate::api::{EndpointSwitch, MobileError, ServerInfo, TunnelInfo};
+use crate::api::{
+    BundleAppliedInfo, BundlePreviewInfo, EndpointSwitch, MobileError, ServerInfo, TunnelInfo,
+};
 
 /// 整个进程一个核心实例（安卓是单进程，没有第二个消费者）。
 static CORE: OnceLock<Arc<CoreHandle>> = OnceLock::new();
@@ -302,6 +304,83 @@ pub fn set_endpoint_mode(mode: String) -> Result<EndpointSwitch, MobileError> {
     })
 }
 
+// ─────────────────────── 配置包导入（A1.5） ───────────────────────
+
+/// 包错误 → 门面错误。`code` 给 Kotlin 分支用（不解析文案）。
+fn bundle_error(err: tl_core::foundation::bundle::BundleError) -> MobileError {
+    use tl_core::foundation::bundle::BundleError;
+    let code = match err {
+        BundleError::NotMobileBundle => "not_a_bundle",
+        BundleError::UnsupportedVersion(_) => "newer_version",
+        BundleError::AuthFailed => "auth_failed",
+        BundleError::Corrupted => "corrupted",
+    };
+    MobileError::ImportRejected {
+        code: code.to_string(),
+        reason: err.to_string(),
+    }
+}
+
+/// 解密只走核心的这一份实现：口令规范化（去连字符 / 大小写）与包格式两侧必须同口径。
+fn open_document(
+    bytes: &[u8],
+    passphrase: &str,
+) -> Result<tl_protocol::bundle::BundleDocument, MobileError> {
+    tl_core::foundation::bundle::open(bytes, passphrase).map_err(bundle_error)
+}
+
+/// 解开配置包并算差异（**只读**，不落盘）。
+///
+/// 手机端只有这一条配置入口，所以「先预览再确认」不是可选项：覆盖不可撤销，
+/// 用户必须在落盘前看到会动哪几台、哪几台正在用会被断开。
+#[uniffi::export]
+pub fn preview_bundle(
+    bytes: Vec<u8>,
+    passphrase: String,
+) -> Result<BundlePreviewInfo, MobileError> {
+    let handle = core()?;
+    let document = open_document(&bytes, &passphrase)?;
+    let preview = handle
+        .services
+        .mobile_preview(&document)
+        .map_err(|e| MobileError::Failed {
+            reason: e.to_string(),
+        })?;
+    Ok(BundlePreviewInfo {
+        generated_at: preview.generated_at,
+        app_version: preview.app_version,
+        added: preview.added,
+        replaced: preview.replaced,
+        kept: preview.kept,
+        disconnects: preview.disconnects,
+        credentials: preview.credentials as u32,
+    })
+}
+
+/// 确认后落盘：按 `server_id` 整体替换，包里没出现的服务器保留。
+#[uniffi::export]
+pub fn apply_bundle(bytes: Vec<u8>, passphrase: String) -> Result<BundleAppliedInfo, MobileError> {
+    let handle = core()?;
+    let document = open_document(&bytes, &passphrase)?;
+    let result = handle
+        .runtime
+        .block_on(handle.services.mobile_apply(document))
+        .map_err(|e| MobileError::Failed {
+            reason: e.to_string(),
+        })?;
+    Ok(BundleAppliedInfo {
+        added: result.added as u32,
+        replaced: result.replaced as u32,
+        kept: result.kept as u32,
+        credentials: result.credentials as u32,
+        renamed: result
+            .renamed
+            .into_iter()
+            .map(|rename| format!("{} → {}", rename.from, rename.to))
+            .collect(),
+    })
+}
+
 /// 状态变更回调：核心内部广播（隧道状态、配置变化）统一转成一次 `changed()`。
 #[uniffi::export(callback_interface)]
 pub trait CoreListener: Send + Sync {
@@ -479,6 +558,84 @@ mod tests {
         assert_eq!(switched.reconnected, 0);
         assert!(switched.failures.is_empty());
         assert!(set_endpoint_mode("auto".into()).is_err(), "位置只有两态");
+
+        // ── 配置包：门面 → 核心 → 落盘（两条通道共用这一条路径） ──
+        // 解密与合并都在 `tl-core`；这里只验「映射没丢东西、错误分类能传出去」。
+        let document = tl_protocol::bundle::BundleDocument {
+            kind: tl_protocol::bundle::BUNDLE_KIND.to_string(),
+            schema_version: 1,
+            generated_at: "2026-11-23T10:12:00+08:00".to_string(),
+            app_version: "0.4.2".to_string(),
+            servers: vec![tl_protocol::bundle::BundleServer {
+                id: "srv_office".to_string(),
+                name: "公司".to_string(),
+                host: "127.0.0.1".to_string(),
+                port: 1,
+                endpoints: Vec::new(),
+                username: "dev".to_string(),
+                credential_kind: tl_protocol::CredentialKind::Password,
+                keepalive_secs: 30,
+                host_key_fingerprint: Some("SHA256:office".to_string()),
+                credential_id: Some("cred_pkg".to_string()),
+                forwards: vec![tl_protocol::bundle::BundleForward {
+                    id: "fwd_grafana".to_string(),
+                    name: "监控".to_string(),
+                    local_host: "127.0.0.1".to_string(),
+                    local_port: 9300,
+                    remote_host: "10.0.0.8".to_string(),
+                    remote_port: 3000,
+                    scheme: "http".to_string(),
+                    domain: String::new(),
+                    remote_scheme: None,
+                    rewrite_http_headers: false,
+                    header_rewrite: Default::default(),
+                    open_path: String::new(),
+                    note: String::new(),
+                    group: String::new(),
+                    in_app: true,
+                    auto_start: false,
+                    app_order: None,
+                }],
+            }],
+            credentials: vec![tl_protocol::bundle::BundleCredential {
+                id: "cred_pkg".to_string(),
+                kind: tl_protocol::CredentialKind::Password,
+                username: "dev".to_string(),
+                secret: "pw".to_string(),
+                passphrase: None,
+            }],
+        };
+        const PASS: &str = "A7K3QM2X9PBD4H6R8T2VW5YZ3C7N4M6Q";
+        let bytes = tl_core::foundation::bundle::seal(&document, PASS).expect("seal");
+
+        // 口令规范化也在核心：手机上粘进来的形态不可控（连字符 / 小写）。
+        let preview = preview_bundle(
+            bytes.clone(),
+            "a7k3-qm2x-9pbd-4h6r-8t2v-w5yz-3c7n-4m6q".into(),
+        )
+        .expect("preview");
+        assert_eq!(preview.added, vec!["公司".to_string()]);
+        assert!(preview.replaced.is_empty());
+        assert_eq!(preview.credentials, 1);
+        assert!(
+            preview.kept.iter().any(|name| name == "家里"),
+            "包里没出现的本地服务器必须保留"
+        );
+
+        let rejected = preview_bundle(bytes.clone(), "WRONG".into()).expect_err("错口令必须失败");
+        assert!(
+            matches!(rejected, MobileError::ImportRejected { ref code, .. } if code == "auth_failed"),
+            "错误分类要能传到 Kotlin：{rejected}"
+        );
+
+        let applied = apply_bundle(bytes, PASS.into()).expect("apply");
+        assert_eq!(applied.added, 1);
+        assert_eq!(applied.credentials, 1);
+        assert!(applied.renamed.is_empty());
+        let after = list_servers().expect("list after import");
+        assert!(after.iter().any(|s| s.id == "srv_office"));
+        let tunnels_after = list_tunnels().expect("tunnels after import");
+        assert!(tunnels_after.iter().any(|t| t.name == "监控"));
 
         let _ = fs::remove_dir_all(&dir);
     }

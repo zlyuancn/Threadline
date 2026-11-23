@@ -11,6 +11,7 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod bundle;
 pub mod proxy_override;
 
 /// 控制 API 的版本前缀。

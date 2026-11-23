@@ -727,6 +727,8 @@ internal object IntegrityCheckingUniffiLib {
     internal fun ensureInitialized() = Unit
     external fun uniffi_tl_mobile_checksum_func_build_info(
     ): Int
+    external fun uniffi_tl_mobile_checksum_func_apply_bundle(
+    ): Int
     external fun uniffi_tl_mobile_checksum_func_data_dir(
     ): Int
     external fun uniffi_tl_mobile_checksum_func_init(
@@ -736,6 +738,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_tl_mobile_checksum_func_list_servers(
     ): Int
     external fun uniffi_tl_mobile_checksum_func_list_tunnels(
+    ): Int
+    external fun uniffi_tl_mobile_checksum_func_preview_bundle(
     ): Int
     external fun uniffi_tl_mobile_checksum_func_set_endpoint_mode(
     ): Int
@@ -805,6 +809,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_tl_mobile_fn_func_build_info(uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_tl_mobile_fn_func_apply_bundle(`bytes`: RustBuffer.ByValue,`passphrase`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_tl_mobile_fn_func_data_dir(uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_tl_mobile_fn_func_init(`dataDir`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -814,6 +820,8 @@ internal object UniffiLib {
     external fun uniffi_tl_mobile_fn_func_list_servers(uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_tl_mobile_fn_func_list_tunnels(uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_tl_mobile_fn_func_preview_bundle(`bytes`: RustBuffer.ByValue,`passphrase`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_tl_mobile_fn_func_set_endpoint_mode(`mode`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -947,6 +955,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_tl_mobile_checksum_func_build_info() and 0xFFFF) != 11498) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_tl_mobile_checksum_func_apply_bundle() and 0xFFFF) != 6736) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_tl_mobile_checksum_func_data_dir() and 0xFFFF) != 10353) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -960,6 +971,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_tl_mobile_checksum_func_list_tunnels() and 0xFFFF) != 55220) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_tl_mobile_checksum_func_preview_bundle() and 0xFFFF) != 46514) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_tl_mobile_checksum_func_set_endpoint_mode() and 0xFFFF) != 42439) {
@@ -1731,6 +1745,137 @@ public object FfiConverterTypeForward: FfiConverter<Forward, Long> {
 
 
 /**
+ * 确认后落盘的结果。
+ */
+data class BundleAppliedInfo (
+    var `added`: kotlin.UInt
+    , 
+    var `replaced`: kotlin.UInt
+    , 
+    var `kept`: kotlin.UInt
+    , 
+    var `credentials`: kotlin.UInt
+    , 
+    /**
+     * 与手机上别的服务器重名而被自动改名的条目，已格式化成「原名 → 新名」。
+     */
+    var `renamed`: List<kotlin.String>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeBundleAppliedInfo: FfiConverterRustBuffer<BundleAppliedInfo> {
+    override fun read(buf: ByteBuffer): BundleAppliedInfo {
+        return BundleAppliedInfo(
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterSequenceString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: BundleAppliedInfo) = (
+            FfiConverterUInt.allocationSize(value.`added`) +
+            FfiConverterUInt.allocationSize(value.`replaced`) +
+            FfiConverterUInt.allocationSize(value.`kept`) +
+            FfiConverterUInt.allocationSize(value.`credentials`) +
+            FfiConverterSequenceString.allocationSize(value.`renamed`)
+    )
+
+    override fun write(value: BundleAppliedInfo, buf: ByteBuffer) {
+            FfiConverterUInt.write(value.`added`, buf)
+            FfiConverterUInt.write(value.`replaced`, buf)
+            FfiConverterUInt.write(value.`kept`, buf)
+            FfiConverterUInt.write(value.`credentials`, buf)
+            FfiConverterSequenceString.write(value.`renamed`, buf)
+    }
+}
+
+
+
+/**
+ * 配置包解开后的差异预览（**还没落盘**）。
+ *
+ * 覆盖不可撤销，所以确认页必须能说清「新增几台 / 覆盖哪几台 / 保留哪几台 /
+ * 哪几台正在用会被断开」。这些清单都由核心算，界面只负责显示。
+ */
+data class BundlePreviewInfo (
+    /**
+     * 包生成时间与版本：显示「配置来自 11-23 10:12」。
+     */
+    var `generatedAt`: kotlin.String
+    , 
+    var `appVersion`: kotlin.String
+    , 
+    var `added`: List<kotlin.String>
+    , 
+    var `replaced`: List<kotlin.String>
+    , 
+    var `kept`: List<kotlin.String>
+    , 
+    var `disconnects`: List<kotlin.String>
+    , 
+    var `credentials`: kotlin.UInt
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeBundlePreviewInfo: FfiConverterRustBuffer<BundlePreviewInfo> {
+    override fun read(buf: ByteBuffer): BundlePreviewInfo {
+        return BundlePreviewInfo(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterSequenceString.read(buf),
+            FfiConverterSequenceString.read(buf),
+            FfiConverterSequenceString.read(buf),
+            FfiConverterSequenceString.read(buf),
+            FfiConverterUInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: BundlePreviewInfo) = (
+            FfiConverterString.allocationSize(value.`generatedAt`) +
+            FfiConverterString.allocationSize(value.`appVersion`) +
+            FfiConverterSequenceString.allocationSize(value.`added`) +
+            FfiConverterSequenceString.allocationSize(value.`replaced`) +
+            FfiConverterSequenceString.allocationSize(value.`kept`) +
+            FfiConverterSequenceString.allocationSize(value.`disconnects`) +
+            FfiConverterUInt.allocationSize(value.`credentials`)
+    )
+
+    override fun write(value: BundlePreviewInfo, buf: ByteBuffer) {
+            FfiConverterString.write(value.`generatedAt`, buf)
+            FfiConverterString.write(value.`appVersion`, buf)
+            FfiConverterSequenceString.write(value.`added`, buf)
+            FfiConverterSequenceString.write(value.`replaced`, buf)
+            FfiConverterSequenceString.write(value.`kept`, buf)
+            FfiConverterSequenceString.write(value.`disconnects`, buf)
+            FfiConverterUInt.write(value.`credentials`, buf)
+    }
+}
+
+
+
+/**
  * 切「内网 / 外网」的结果：换了几条、哪几条没换过来。
  */
 data class EndpointSwitch (
@@ -2179,6 +2324,20 @@ sealed class MobileException: kotlin.Exception() {
     }
     
     /**
+     * 配置包不可用。`code` 让界面按类型分支，**不解析文案**：
+     * `not_a_bundle` / `newer_version` / `auth_failed` / `corrupted`。
+     */
+    class ImportRejected(
+        
+        val `code`: kotlin.String, 
+        
+        val `reason`: kotlin.String
+        ) : MobileException() {
+        override val message
+            get() = "code=${ `code` }, reason=${ `reason` }"
+    }
+    
+    /**
      * 其它失败；`reason` 已是人能读的原因（与桌面同口径）。
      */
     class Failed(
@@ -2218,7 +2377,11 @@ public object FfiConverterTypeMobileError : FfiConverterRustBuffer<MobileExcepti
                 FfiConverterString.read(buf),
                 FfiConverterString.read(buf),
                 )
-            4 -> MobileException.Failed(
+            4 -> MobileException.ImportRejected(
+                FfiConverterString.read(buf),
+                FfiConverterString.read(buf),
+                )
+            5 -> MobileException.Failed(
                 FfiConverterString.read(buf),
                 )
             else -> throw RuntimeException("invalid error enum value, something is very wrong!!")
@@ -2242,6 +2405,12 @@ public object FfiConverterTypeMobileError : FfiConverterRustBuffer<MobileExcepti
                 4UL
                 + FfiConverterString.allocationSize(value.`trusted`)
                 + FfiConverterString.allocationSize(value.`observed`)
+            )
+            is MobileException.ImportRejected -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+                + FfiConverterString.allocationSize(value.`code`)
+                + FfiConverterString.allocationSize(value.`reason`)
             )
             is MobileException.Failed -> (
                 // Add the size for the Int that specifies the variant plus the size needed for all fields
@@ -2269,8 +2438,14 @@ public object FfiConverterTypeMobileError : FfiConverterRustBuffer<MobileExcepti
                 FfiConverterString.write(value.`observed`, buf)
                 Unit
             }
-            is MobileException.Failed -> {
+            is MobileException.ImportRejected -> {
                 buf.putInt(4)
+                FfiConverterString.write(value.`code`, buf)
+                FfiConverterString.write(value.`reason`, buf)
+                Unit
+            }
+            is MobileException.Failed -> {
+                buf.putInt(5)
                 FfiConverterString.write(value.`reason`, buf)
                 Unit
             }
@@ -2561,6 +2736,22 @@ public object FfiConverterSequenceTypeTunnelInfo: FfiConverterRustBuffer<List<Tu
     
 
         /**
+         * 确认后落盘：按 `server_id` 整体替换，包里没出现的服务器保留。
+         */
+    @Throws(MobileException::class) fun `applyBundle`(`bytes`: kotlin.ByteArray, `passphrase`: kotlin.String): BundleAppliedInfo {
+            return FfiConverterTypeBundleAppliedInfo.lift(
+    uniffiRustCallWithError(MobileException) { _status ->
+    UniffiLib.uniffi_tl_mobile_fn_func_apply_bundle(
+    
+        
+        FfiConverterByteArray.lower(`bytes`),
+        FfiConverterString.lower(`passphrase`),_status)
+}
+    )
+    }
+    
+
+        /**
          * 核心现在用哪个数据目录（界面「导出日志」之类要显示）。
          */
     @Throws(MobileException::class) fun `dataDir`(): kotlin.String {
@@ -2627,6 +2818,25 @@ public object FfiConverterSequenceTypeTunnelInfo: FfiConverterRustBuffer<List<Tu
     UniffiLib.uniffi_tl_mobile_fn_func_list_tunnels(
     
         _status)
+}
+    )
+    }
+    
+
+        /**
+         * 解开配置包并算差异（**只读**，不落盘）。
+         *
+         * 手机端只有这一条配置入口，所以「先预览再确认」不是可选项：覆盖不可撤销，
+         * 用户必须在落盘前看到会动哪几台、哪几台正在用会被断开。
+         */
+    @Throws(MobileException::class) fun `previewBundle`(`bytes`: kotlin.ByteArray, `passphrase`: kotlin.String): BundlePreviewInfo {
+            return FfiConverterTypeBundlePreviewInfo.lift(
+    uniffiRustCallWithError(MobileException) { _status ->
+    UniffiLib.uniffi_tl_mobile_fn_func_preview_bundle(
+    
+        
+        FfiConverterByteArray.lower(`bytes`),
+        FfiConverterString.lower(`passphrase`),_status)
 }
     )
     }

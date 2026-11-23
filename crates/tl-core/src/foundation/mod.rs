@@ -9,6 +9,7 @@
 //! 模型层禁止自建私有重试轮子（MSO 反模式）。
 
 pub mod atomic;
+pub mod bundle;
 pub mod clock;
 pub mod hosts;
 pub mod limiter;

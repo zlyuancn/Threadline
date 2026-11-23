@@ -108,7 +108,7 @@ fun SettingsScreen(
                 Column {
                     SettingItem(
                         title = "导入配置",
-                        detail = "扫码（同一 WiFi）或 .tlmobile 文件 · 导入通道在 A1.5",
+                        detail = "选 .tlmobile 文件 → 输口令 → 看差异再确认（扫码通道下一步接入）",
                         onClick = onOpenImport,
                     )
                     HorizontalDivider(color = TlColors.Line)

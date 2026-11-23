@@ -7,6 +7,7 @@
 pub mod admin;
 pub mod gateway;
 pub mod hosts_sync;
+pub mod mobile_import;
 pub mod profile;
 pub mod tunnel_runner;
 
@@ -47,7 +48,9 @@ pub struct Services {
 }
 
 /// 隧道自建登录材料的内部命名（用户看不到）。
-fn inline_credential_name(server_name: &str) -> String {
+///
+/// 手机配置包落地时也用它：凭据在手机上同样不是独立实体，只跟着服务器走。
+pub(crate) fn inline_credential_name(server_name: &str) -> String {
     format!("__inline_{server_name}")
 }
 
@@ -584,6 +587,14 @@ impl Services {
         if !enabled {
             return Ok(());
         }
+        self.resume_server(server_id).await
+    }
+
+    /// 把一条「启用」的服务器重新拉起来：挂守护 → 连一次 → 恢复它下面 `auto_start` 的转发。
+    ///
+    /// 两条路径共用：确认主机密钥之后、导入覆盖之后——都是「会话被重建过一次」。
+    /// `enabled` 的判断留在调用方（这里是纯执行，不替用户改意图）。
+    pub async fn resume_server(self: &Arc<Self>, server_id: &str) -> Result<()> {
         self.runner.ensure_keeper(server_id);
         let _ = self.runner.connect_session(server_id).await;
         for view in self.tunnels.list()?.items {
@@ -797,6 +808,25 @@ impl Services {
         self.notify_changed();
         self.sync_hosts_quietly();
         Ok(result)
+    }
+
+    /// 手机配置包：解密之后的差异预览（只读，不落盘）。
+    ///
+    /// 手机端只有这一条配置入口，所以「先看差异再确认」不是可选项——
+    /// 覆盖不可撤销，用户必须在落盘前知道会动哪几台。
+    pub fn mobile_preview(
+        &self,
+        doc: &tl_protocol::bundle::BundleDocument,
+    ) -> Result<tl_protocol::bundle::BundlePreview> {
+        mobile_import::preview(self, doc)
+    }
+
+    /// 手机配置包：按作用域替换落盘（`server_id` 相同即整体覆盖）。
+    pub async fn mobile_apply(
+        self: &Arc<Self>,
+        doc: tl_protocol::bundle::BundleDocument,
+    ) -> Result<tl_protocol::bundle::BundleApplyResult> {
+        mobile_import::apply(self, doc).await
     }
 }
 

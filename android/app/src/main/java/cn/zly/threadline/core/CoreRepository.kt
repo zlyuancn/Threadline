@@ -12,6 +12,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import uniffi.tl_mobile.BundleAppliedInfo
+import uniffi.tl_mobile.BundlePreviewInfo
 import uniffi.tl_mobile.CoreListener
 import uniffi.tl_mobile.EndpointSwitch
 import uniffi.tl_mobile.ServerInfo
@@ -196,6 +198,19 @@ object CoreRepository {
     fun clearError() {
         _state.update { it.copy(error = null) }
     }
+
+    /**
+     * 解开配置包并算差异（**只读**，不落盘）。
+     *
+     * 解密与合并都在核心：口令规范化、包格式、作用域替换各只有一份实现。
+     * 这里只负责挪到 IO 线程——Argon2id 在手机上要几百毫秒，放主线程会卡界面。
+     */
+    suspend fun previewBundle(bytes: ByteArray, passphrase: String): BundlePreviewInfo =
+        withContext(Dispatchers.IO) { uniffi.tl_mobile.previewBundle(bytes, passphrase) }
+
+    /** 确认后落盘。成功后核心自己会推 `changed()`，列表随之重拉。 */
+    suspend fun applyBundle(bytes: ByteArray, passphrase: String): BundleAppliedInfo =
+        withContext(Dispatchers.IO) { uniffi.tl_mobile.applyBundle(bytes, passphrase) }
 
     private suspend fun refreshNow() {
         val snapshot = readCore(_state.value.dataDir)

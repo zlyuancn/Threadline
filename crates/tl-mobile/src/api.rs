@@ -55,6 +55,33 @@ pub struct EndpointSwitch {
     pub failures: Vec<String>,
 }
 
+/// 配置包解开后的差异预览（**还没落盘**）。
+///
+/// 覆盖不可撤销，所以确认页必须能说清「新增几台 / 覆盖哪几台 / 保留哪几台 /
+/// 哪几台正在用会被断开」。这些清单都由核心算，界面只负责显示。
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct BundlePreviewInfo {
+    /// 包生成时间与版本：显示「配置来自 11-23 10:12」。
+    pub generated_at: String,
+    pub app_version: String,
+    pub added: Vec<String>,
+    pub replaced: Vec<String>,
+    pub kept: Vec<String>,
+    pub disconnects: Vec<String>,
+    pub credentials: u32,
+}
+
+/// 确认后落盘的结果。
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct BundleAppliedInfo {
+    pub added: u32,
+    pub replaced: u32,
+    pub kept: u32,
+    pub credentials: u32,
+    /// 与手机上别的服务器重名而被自动改名的条目，已格式化成「原名 → 新名」。
+    pub renamed: Vec<String>,
+}
+
 /// Kotlin 侧的加解密实现（安卓 Keystore）。
 ///
 /// 主密钥由 Keystore 持有、**不可导出**；这里只暴露「给明文、还密文」这一步。
@@ -106,6 +133,9 @@ pub enum MobileError {
     NeedsTrust { fingerprint: String },
     /// 指纹与记录不一致：**不提供"仍然继续"**。
     FingerprintMismatch { trusted: String, observed: String },
+    /// 配置包不可用。`code` 让界面按类型分支，**不解析文案**：
+    /// `not_a_bundle` / `newer_version` / `auth_failed` / `corrupted`。
+    ImportRejected { code: String, reason: String },
     /// 其它失败；`reason` 已是人能读的原因（与桌面同口径）。
     Failed { reason: String },
 }
@@ -113,9 +143,9 @@ pub enum MobileError {
 impl std::fmt::Display for MobileError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            MobileError::BindFailed { reason } | MobileError::Failed { reason } => {
-                f.write_str(reason)
-            }
+            MobileError::BindFailed { reason }
+            | MobileError::ImportRejected { reason, .. }
+            | MobileError::Failed { reason } => f.write_str(reason),
             MobileError::NeedsTrust { fingerprint } => {
                 write!(f, "主机密钥待确认：{fingerprint}")
             }

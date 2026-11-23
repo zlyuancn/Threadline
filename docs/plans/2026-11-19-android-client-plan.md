@@ -417,10 +417,23 @@ fn replace(src: &Path, dst: &Path) -> std::io::Result<()> {
 
 **这是本阶段最大的一块**：手机端「只消费」全靠它，界面里所有数据都从这条通道进来。
 
+> **实施修订（2026-11-23，已落地文件通道）**
+> 1. **改位置**：解密/合并放 `tl-core`——`foundation/bundle.rs`（格式 + Argon2id + AES-GCM + gzip）与
+>    `business/mobile_import.rs`（预览 + 作用域替换）。原稿写 `crates/tl-mobile/src/import.rs` 违反
+>    「门面零规则」（A5 的 R7 专拦这个），门面只留 `preview_bundle` / `apply_bundle` 两个映射。
+> 2. **改错误分类**：`WrongPassphrase` 与 `AuthFailed` 合并成 `AuthFailed`。GCM 认证只给「这组密钥+密文
+>    不成立」一个结论，密码学上分不开是口令错还是被改了一个字节；分开报只是给用户假信息。
+>    界面文案：**「口令不对，或文件已损坏」**。`newer_version` / `not_a_bundle` / `corrupted` 仍各自独立。
+> 3. **包不带图标**：`BundleForward` 无 `icon`，手机磁贴用首字（首版压包体，后续加字段即可兼容）。
+> 4. **扫码通道未做**：需要 CameraX + ML Kit，本机外网不可达（直连与代理均 000）下不来依赖。
+>    文件通道已可独立验收；扫码与局域网拉包留作下一步，接口与包格式不再变。
+
 **Files:**
-- Create: `crates/tl-mobile/src/import.rs`（解密 / 校验 / 合并，纯逻辑可单测）
-- Create: `android/.../ui/import/ScanScreen.kt`、`FileImportScreen.kt`
-- Modify: `crates/tl-protocol/src/lib.rs`（`ImportBundle` 与 `credentials[]`）
+- Create: `crates/tl-protocol/src/bundle.rs`（包内明文契约 + 预览/结果结构）
+- Create: `crates/tl-core/src/foundation/bundle.rs`（`seal` / `open` / 口令规范化）
+- Create: `crates/tl-core/src/business/mobile_import.rs`（差异预览 + 作用域替换）
+- Create: `android/.../ui/import/ImportScreen.kt`（文件通道；`ScanScreen.kt` 待扫码依赖可用后加）
+- Modify: `crates/tl-core/src/models/server/mod.rs`（`upsert_imported`）
 
 **Step 1：载荷与解密（先写 Rust，宿主上跑单测）**
 

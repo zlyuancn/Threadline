@@ -18,6 +18,11 @@ repository = "https://github.com/zlyuancn/Threadline"
 
 [workspace.dependencies]
 anyhow = "1"
+# 手机配置包（`.tlmobile`）：Argon2id 派生口令 + AES-256-GCM 认证加密 + gzip。
+# 三者都是纯 Rust（argon2/aes-gcm 无 C，flate2 走 miniz_oxide），`cargo ndk` 交叉编译无障碍。
+argon2 = "0.6"
+aes-gcm = "0.11"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 # `ws`：容器控制台要一条双向通道（PTY 直连），HTTP 请求-响应装不下。
 axum = { version = "0.8", features = ["ws"] }
 tokio-stream = { version = "0.1", features = ["sync"] }

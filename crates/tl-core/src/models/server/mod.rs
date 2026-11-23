@@ -359,6 +359,81 @@ impl ServerStore {
         Ok(())
     }
 
+    /// 导入落地：以**包内 id** 写入。
+    ///
+    /// 同步语义靠 id 稳定认出「同一台」，所以这里不像 `create` 那样另生成 id。
+    /// 判定仍归本模型：主机/端口校验、入口规范化、凭据引用必须存在、名字不能撞车。
+    ///
+    /// - 同 id 已存在：整体替换配置字段，**保留本地的 `enabled`**
+    ///   （覆盖改的是「连哪台、用什么凭据」，不该篡改「我想让它连着」这件事）；
+    /// - 不存在：按包内 id 新建，`enabled` 用传入值（业务层给 `false`：导入不自动拨号）；
+    /// - 与**别的** id 重名：自动加 `(2)` 后缀，返回落盘后的那条（调用方据此提示改名）。
+    pub fn upsert_imported(&self, incoming: ServerDto) -> Result<ServerDto> {
+        reject_local(&incoming.id, "导入覆盖")?;
+        if incoming.id.trim().is_empty() {
+            return Err(anyhow!("导入包里的服务器没有 id"));
+        }
+        if incoming.host.trim().is_empty() {
+            return Err(anyhow!("主机不能为空"));
+        }
+        if incoming.port == 0 {
+            return Err(anyhow!("端口必须在 1..=65535"));
+        }
+        // 空 `credential_id` 合法：本次同步包不带凭据，且手机上还没有 → 待填。
+        if !incoming.credential_id.trim().is_empty() {
+            self.require_credential(&incoming.credential_id)?;
+        }
+
+        let mut file = self.load()?;
+        let mut name = incoming.name.trim().to_string();
+        if name.is_empty() {
+            name = incoming.host.clone();
+        }
+        let taken: HashSet<String> = file
+            .items
+            .iter()
+            .filter(|s| s.id != incoming.id)
+            .map(|s| s.name.clone())
+            .collect();
+        if taken.contains(&name) {
+            name = unique_name(&name, &taken);
+        }
+
+        let mut next = ServerDto {
+            id: incoming.id,
+            name,
+            // 包只能带来远端条目；「本机」由各设备自己注入。
+            kind: ServerKind::Ssh,
+            host: incoming.host.trim().to_string(),
+            port: incoming.port,
+            endpoints: normalize_endpoints(incoming.endpoints)?,
+            credential_id: incoming.credential_id,
+            username: incoming.username,
+            credential_kind: incoming.credential_kind,
+            host_key_fingerprint: incoming.host_key_fingerprint,
+            keepalive_secs: incoming.keepalive_secs.max(1),
+            enabled: incoming.enabled,
+            session_error: None,
+            needs_credential: false,
+        };
+
+        match file.items.iter().position(|s| s.id == next.id) {
+            Some(index) => {
+                next.enabled = file.items[index].enabled;
+                decorate(&mut next);
+                file.items[index] = next.clone();
+            }
+            None => {
+                decorate(&mut next);
+                file.items.push(next.clone());
+            }
+        }
+        self.save(&file)?;
+        // 旧会话的错误原因是上一份配置留下的，换过配置就不该再显示。
+        self.clear_session_error(&next.id);
+        Ok(next)
+    }
+
     /// 是否仍被隧道引用（规则归本模型，业务层提供引用方列表）。
     pub fn can_remove(&self, id: &str, tunnels_using_it: &[String]) -> Result<RemoveDecision> {
         reject_local(id, "删除")?;
@@ -616,6 +691,17 @@ fn new_id(name: &str, taken: &HashSet<String>) -> String {
         }
     }
     unreachable!("id 空间不会耗尽")
+}
+
+/// 「家里」→「家里 (2)」，跳过已被占用的后缀。导入遇到重名时用。
+fn unique_name(base: &str, taken: &HashSet<String>) -> String {
+    for n in 2..1000 {
+        let candidate = format!("{base} ({n})");
+        if !taken.contains(&candidate) {
+            return candidate;
+        }
+    }
+    format!("{base} ({})", taken.len() + 2)
 }
 
 #[cfg(test)]

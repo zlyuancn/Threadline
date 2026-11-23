@@ -8,7 +8,7 @@
 | 批次 | 状态 | 详情 |
 |---|---|---|
 | B7 收口（环境验证 + 安装实装） | 🚧 进行中 | `docs/TESTPLAN.md` |
-| 安卓端 A0–A5（`-L` + 内置浏览器） | 🚧 A0 已完成（2026-11-21 真机通过）；设计已修订；**A1 进行中：A1.0（协议 + 桌面侧）、A1.2（门面）、A1.3（Keystore）、A1.4（Compose 三 tab 骨架）已落地，剩 A1.5 导入通道** | `docs/plans/2026-11-19-android-client-design.md`、`docs/plans/2026-11-19-android-client-plan.md` |
+| 安卓端 A0–A5（`-L` + 内置浏览器） | 🚧 A0 已完成（2026-11-21 真机通过）；设计已修订；**A1 进行中：A1.0 / A1.2 / A1.3 / A1.4 已落地；A1.5 只完成文件通道（2026-11-23），扫码与局域网通道待补（缺扫码组件，外网不可达）** | `docs/plans/2026-11-19-android-client-design.md`、`docs/plans/2026-11-19-android-client-plan.md` |
 | 服务器管理 P2 · 终端 | 🚧 代码侧完成（2026-11-19），真机待验 | `docs/plans/2026-11-19-server-terminal-design.md`、`docs/plans/2026-11-19-server-terminal-plan.md` |
 
 代码侧 B0–B6 已全部完成（见 `DONE.md`）。剩下的都是**只能在真机上做**的验证。
@@ -75,6 +75,18 @@ C 档（DNS 劫持）留后续。技术栈：Kotlin + Compose + Rust 共享核�
   单测：`cipher_bridge_forwards_and_keeps_the_reason`（转发 + 错误原文）；真机项 `TESTPLAN` M-07。
 - [ ] **A1.4 真机点检**：按 `docs/TESTPLAN.md` 第九节逐条跑（三 tab、旋转不丢页、位置偏好冷启动生效、
   演示数据标注、前台服务通知）。本机当前无设备在线，代码侧已 `assembleDebug` 通过。
+- [x] **A1.5 文件通道（2026-11-23 完成）**：选 `.tlmobile` → 输 32 位口令 → 核心解密算差异 →
+  「新增 / 覆盖 / 保留 / 将被断开重连」确认 → 按 `server_id` 作用域替换落盘。包格式 `TLMB + salt + nonce +
+  AES-256-GCM`（Argon2id m=64MiB/t=3），解密与合并落在 `tl-core`（`foundation/bundle.rs` +
+  `business/mobile_import.rs`），门面只映射；`ServerStore::upsert_imported` 按包内 id 落地。
+  计划的三处修正（合并位置、`AuthFailed` 合并、首版不带图标）记在 `DONE.md`。
+  单测：协议 26 / 核心 299 / 门面 3。
+- [ ] **A1.5 扫码通道（同一 WiFi）与局域网拉包**：CameraX + ML Kit 条码识别 → 校验私有网段 URL →
+  `GET` 拉包（5s 超时 / 4 MB 上限 / 只收 octet-stream）→ 扫口令码自动填入。
+  **当前阻塞**：本机外网不可达（直连与 `192.168.28.251:6478` 代理均为 000），Gradle 依赖下不来；
+  接口与包格式已就位，只差相机 + 扫码组件与联调。
+- [ ] **A1.5 真机点检**：按 `docs/TESTPLAN.md` 第十节逐条跑（含 M-07 导入后 `credentials.dat` 无明文）。
+  真机项需先有 A1.6 导出的真实包，当前只能自造包做冒烟。
 - [ ] A2 转发管理：列表、增删改、启停、主机密钥确认、退避重连（复用现有模型；`tl-mobile` 已能启停，缺的是界面与 keeper）
 - [ ] A3 浏览器入口：WebView 宿主、回环别名开关、cookie 隔离验证、明文白名单
 - [ ] A4 前台服务：常驻通知、进程被杀恢复、Doze 引导、日志导出
@@ -397,18 +409,25 @@ C 档（DNS 劫持）留后续。技术栈：Kotlin + Compose + Rust 共享核�
 - **已真机验证**：真实 sshd 打通并跑通数据面（T-01）；主机密钥确认 → 信任 → 重新启动的完整用户流程。
 - **未做**：断线恢复与 keepalive 失效（T-06/T-09）、UAC 自启实测、零登录会话实测、卸载残留检查、
   本机程序接域名的真机链路。
-- **下一步**：安卓端 **A0 已完成**、**设计已修订**、**A1.0（协议 + 桌面侧）、A1.2（门面）、A1.3（Keystore）、
-  A1.4（Compose 三 tab 骨架）已落地**（2026-11-23）。A1.4 的形态：`TlApp` 装 Keystore 桥 →
-  `CoreService`（前台服务，`dataSync`）`init(filesDir/core)` + `subscribe` → `CoreRepository` 投影成
-  `StateFlow`；三 tab = 应用磁贴 / 按服务器分组的隧道卡 / 设置（网络位置、导入入口、数据目录、版本）。
-  debug 包在「核心还没有任何配置」时注入 `DemoData`，副标题标「演示数据」；release 不会出现。
-  接着推 **A1.5 导入通道**（两条路 + 口令解密）——那是手机能拿到配置的唯一入口，进来后演示数据自动让位。
-  真机项按 `docs/TESTPLAN.md` 第七节（桌面）、第八节（门面，含 M-07 Keystore）与第九节（界面骨架）点检。
+- **下一步**：安卓端 **A0 已完成**、**A1.0 / A1.2 / A1.3 / A1.4 已落地**、
+  **A1.5 文件通道已落地**（2026-11-23）。A1.5 的形态：文件（`.tlmobile`）→ 32 位口令 → 核心解密算差异 →
+  确认页 → 按 `server_id` 作用域替换落盘；解密与合并都在 `tl-core`（`foundation/bundle.rs` +
+  `business/mobile_import.rs`），门面只 `preview_bundle` / `apply_bundle` 两个映射函数，
+  `MobileError::ImportRejected { code }` 让 Kotlin 按类型给文案。**导入不自动拨号**。
+  接着两件事，谁先都行：① **A1.5 扫码 + 局域网通道**（CameraX + ML Kit；当前外网不可达，依赖下不来，
+  接口与包格式已就位）；② **A1.6 桌面端「配置迁移」**（4 个动作 + 加密导出 + 临时分享服务）——
+  没有它就没有真实可导入的包，端到端联调必须等它。
+  真机项按 `docs/TESTPLAN.md` 第七节（桌面）、第八节（门面，含 M-07 Keystore）、第九节（界面骨架）
+  与第十节（导入通道）点检。
   spike 的裸表单（`SpikeActivity` / `WebSpikeActivity`）只是验证工具，不得当作产品界面依据。
   桌面侧并行先解决"安全软件白名单"（否则面板无法连外部 SSH），其余按「待办」逐条验证。
 - **门禁范围提醒**：安卓端目前只验 `gradlew :app:assembleDebug`，Gradle 与 msocheck-for-Kotlin
   尚未进 `scripts/verify.ps1`（A5.2）；改安卓代码时不要误以为 `verify.ps1` 覆盖了它。
 - **拍板记录**：
+  - 2026-11-23：**A1.5 实作时的三处修正**——① 解密/合并放 `tl-core`（`foundation/bundle.rs` +
+    `business/mobile_import.rs`），不按计划初稿放 `tl-mobile/src/import.rs`：门面禁止藏规则（A5 的 R7 会拦）；
+    ② 「口令错」与「内容被改动」合并成 `AuthFailed`——GCM 认证只有一个结论，分开报是假信息，
+    界面文案写成「口令不对，或文件已损坏」；③ 首版包**不带图标**（手机磁贴用首字），`BundleForward` 不加 `icon`。
   - 2026-11-19：**安卓端立项**——定位 B 档（App 内 `-L` + 内置 WebView，并让第三方 App 共用本地端口），
     不做 hosts / 域名 / 装根 / 自启；C 档（VpnService 只承载 DNS 的劫持）留作后续独立阶段。
     技术栈 = Kotlin + Compose + **复用 Rust 核心经 UniFFI**（理由：`windows-sys` 已收在 `cfg(windows)`、

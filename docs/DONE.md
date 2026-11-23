@@ -2,6 +2,40 @@
 
 > 只增不改。收口时从 `TODO.md` 整条搬入，带完成日期、门禁结果与详情指针。
 
+## 2026-11-23 安卓端 A1.5：导入通道（文件 + 口令 + 预览确认）
+
+- **结果**：手机端有了**唯一一条配置入口**——选 `.tlmobile` 文件 → 输 32 位口令 → 核心解密并算差异 →
+  「新增 / 覆盖 / 保留 / 将被断开重连」确认页 → 落盘。导入后**不自动拨号**，用户到隧道页自己开。
+- **包格式**（`tl-protocol::bundle` + `tl-core::foundation::bundle`）：
+  `magic "TLMB" ‖ 版本(1B) ‖ salt(16B) ‖ nonce(12B) ‖ AES-256-GCM 密文+tag`，
+  明文 `gzip(JSON: BundleDocument)`；`key = Argon2id(规范化口令, salt, m=64MiB, t=3, p=1, 32B)`。
+  口令规范化（去空白/连字符、转大写）只在核心实现一份，两端必须同口径。
+- **落地语义**（`business::mobile_import`，**按作用域替换**）：包里出现的 `server_id` → 该服务器及其服务
+  整体以包为准；包里没出现的原样保留；覆盖前先停在跑的转发再删（不停会撞端口）；凭据只在包带的时候换，
+  不带就沿用手机上已有的；覆盖保留本地 `enabled`，落盘后对原本启用的服务器恢复连接。
+  应用页顺序按包内数组顺序，最后用一次 `reorder_app` 定序。
+- **模型侧**：`ServerStore::upsert_imported` 按**包内 id** 落盘（同步语义靠 id 稳定认出同一台），
+  同 id 保留本地 `enabled`，与别的 id 重名时自动加 `(2)` 并回报改名。
+- **门面**：`preview_bundle` / `apply_bundle`（解密与合并都在核心，门面只映射）；
+  新增 `MobileError::ImportRejected { code, reason }`，`code` 取
+  `not_a_bundle` / `newer_version` / `auth_failed` / `corrupted`，Kotlin 按 code 分支，不解析文案。
+- **界面**：`ui/import/ImportScreen.kt` 三步卡片（选文件 / 输口令 / 预览确认），口令带「显示」切换与
+  位数提示，4 MB 上限，错误按 code 给出不同文案，`BackHandler` 先回列表。
+- **单测**：协议 26（+1 老包兼容）、核心 299（+13：往返、口令规范化、错口令、篡改密文/盐、非本包、
+  新版本、截断、首次导入、覆盖、保留、重名改名、enabled 保留）、门面 3（扩展既有测试覆盖
+  preview → 错口令分类 → apply 落盘）。
+- **门禁**：`cargo fmt --check` / `clippy -D warnings`（workspace + all-targets）/ `cargo test --workspace` /
+  前端 `pnpm test` + `build` / `msocheck`（44 项自检）全绿；`cargo ndk -t arm64-v8a build -p tl-mobile --release`
+  通过；`gradlew :app:assembleDebug` BUILD SUCCESSFUL。
+  **agent 侧 clippy/test 未跑**：本机 Threadline 正在运行（锁 sidecar），`src-tauri` 本轮零改动。
+- **计划修正（实作时定）**：① 解密/合并落在 `tl-core`（`foundation/bundle.rs` + `business/mobile_import.rs`），
+  没有按计划初稿放进 `tl-mobile/src/import.rs`——门面禁止藏规则（A5 的 R7 会拦）；
+  ② 「口令错」与「内容被改动」在密码学上不可区分（GCM 认证只有一个结论），合并为 `AuthFailed`，
+  界面文案写成「口令不对，或文件已损坏」；③ 首版包里**不带图标**（手机磁贴用首字），`BundleForward` 无 `icon`。
+- **未做（下一批）**：**扫码通道（同一 WiFi）与局域网拉包**——需要 CameraX + ML Kit，本机外网不可达
+  （直连与代理均 000），Gradle 依赖下不来；入口文案已写明「下一步接入」，不做点了没反应的假按钮。
+  另：桌面端 A1.6「配置迁移」未开工，所以目前没有真实的 `.tlmobile` 可导入（联调要等 A1.6）。
+
 ## 2026-11-23 安卓端 A1.4：Compose 三 tab 骨架
 
 - **结果**：安卓端第一个产品界面落地——`MainActivity` → `AppScaffold` 三个 tab（应用 / 隧道 / 设置）。

@@ -6,13 +6,18 @@ import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import cn.zly.threadline.core.CoreRepository
 import cn.zly.threadline.core.CoreService
 import cn.zly.threadline.ui.AppScaffold
+import cn.zly.threadline.ui.import.ImportScreen
 import cn.zly.threadline.ui.theme.TlTheme
 
 /**
@@ -35,19 +40,32 @@ class MainActivity : ComponentActivity() {
         setContent {
             TlTheme {
                 val snapshot by CoreRepository.state.collectAsState()
-                AppScaffold(
-                    snapshot = snapshot,
-                    onSwitchMode = CoreRepository::switchEndpoint,
-                    onToggleServer = CoreRepository::toggleServer,
-                    onToggleTunnel = { tunnel, running ->
-                        CoreRepository.setTunnelRunning(tunnel.id, running)
-                    },
-                    onOpenImport = {
-                        toast("导入通道在 A1.5：扫码（同一 WiFi）或 .tlmobile 文件")
-                    },
-                    onOpenApp = { toast("内置浏览器在 A3：点磁贴自动连隧道再进 WebView") },
-                    onRefresh = CoreRepository::refresh,
-                )
+                var importing by rememberSaveable { mutableStateOf(false) }
+
+                // 导入页按返回键先回列表，而不是直接退出 App。
+                BackHandler(enabled = importing) { importing = false }
+
+                if (importing) {
+                    ImportScreen(
+                        onClose = { importing = false },
+                        onImported = {
+                            importing = false
+                            CoreRepository.refresh()
+                        },
+                    )
+                } else {
+                    AppScaffold(
+                        snapshot = snapshot,
+                        onSwitchMode = CoreRepository::switchEndpoint,
+                        onToggleServer = CoreRepository::toggleServer,
+                        onToggleTunnel = { tunnel, running ->
+                            CoreRepository.setTunnelRunning(tunnel.id, running)
+                        },
+                        onOpenImport = { importing = true },
+                        onOpenApp = { toast("内置浏览器在 A3：点磁贴自动连隧道再进 WebView") },
+                        onRefresh = CoreRepository::refresh,
+                    )
+                }
             }
         }
     }
