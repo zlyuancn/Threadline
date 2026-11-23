@@ -26,13 +26,7 @@ fn runtime() -> &'static tokio::runtime::Runtime {
     })
 }
 
-/// 状态词与桌面同一份：直接在 `TunnelState` 上取 serde 名字，不手写字面量。
-fn state_word(state: TunnelState) -> String {
-    serde_json::to_value(state)
-        .ok()
-        .and_then(|v| v.as_str().map(str::to_string))
-        .unwrap_or_else(|| "error".to_string())
-}
+use crate::core::state_word;
 
 /// 一条在跑的转发。Kotlin 侧持有它，用 `state()` 轮询、用 `stop()` 收工。
 #[derive(uniffi::Object)]

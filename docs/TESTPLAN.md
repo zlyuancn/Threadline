@@ -147,3 +147,14 @@
 | E-05 | 切换保留在跑的转发 | 切换前 `running` 的转发，切换后仍是 `running`（含没勾 `auto_start` 但正在跑的那条）；切换失败时它们停在暂停态并写明原因，守护连上后自动恢复 | [环境] |
 | E-06 | 位置持久化 | 切到外网后关掉面板再打开 → 仍是外网；核心重启（位置回到默认内网）后，Agent 会把记住的位置重新推给核心 | 代码 |
 | E-07 | 旧配置零迁移 | 从未填过入口的机器：`servers.json` 里没有 `endpoints` 字段，内网 / 外网都能连（走 `host:port`），行为与升级前一致 | 代码 |
+
+## 八、安卓端门面（`tl-mobile`）
+
+| 编号 | 测试项 | 期望 | 层级 |
+|---|---|---|---|
+| M-01 | `init` 幂等 | 重复调 `init(dir)` 无副作用；`dataDir()` 回读与传入一致；目录不存在时自动建 | 代码 |
+| M-02 | 列表映射 | 往数据目录写入一台服务器（两条入口）+ 一条服务 → `listServers()` 的 `endpointLan` / `endpointWan` 是 `host:port`、`needsCredential` 正确，且**没有**「本机」条目；`listTunnels()` 的 `state` = `stopped`、`app_order` 原样 | 代码 |
+| M-03 | 切位置 | `setEndpointMode("wan")` 返回 `mode=wan`、`reconnected=0`（没有连着的会话）；`setEndpointMode("auto")` 报错「未知的网络位置」 | 代码 |
+| M-04 | 启停 | `startTunnel(id)` 后状态离开 `stopped`（`connecting` → `running`）；`stopTunnel(id)` 回 `stopped`；指纹不一致抛 `FingerprintMismatch`，**没有"仍然继续"** | 真机 |
+| M-05 | 订阅 | `subscribe(listener)` 后启停一条服务，`changed()` 被回调；界面按回调整体重拉即可对齐 | 真机 |
+| M-06 | 门面不得藏写接口 | 生成的 Kotlin 绑定里**没有** `createServer` / `patchServer` / `patchTunnel` 之类（`grep` 为 0）：手机只消费，配置只能从导入通道进来 | 代码 |

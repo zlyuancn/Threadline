@@ -650,6 +650,28 @@ internal open class UniffiForeignFutureResultVoid(
 internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
     fun callback(`callbackData`: Long,`result`: UniffiForeignFutureResultVoid.UniffiByValue,)
 }
+internal interface UniffiCallbackInterfaceCoreListenerMethod0 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+@Structure.FieldOrder("uniffiFree", "uniffiClone", "changed")
+internal open class UniffiVTableCallbackInterfaceCoreListener(
+    @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+    @JvmField internal var `uniffiClone`: UniffiCallbackInterfaceClone? = null,
+    @JvmField internal var `changed`: UniffiCallbackInterfaceCoreListenerMethod0? = null,
+) : Structure() {
+    class UniffiByValue(
+        `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+        `uniffiClone`: UniffiCallbackInterfaceClone? = null,
+        `changed`: UniffiCallbackInterfaceCoreListenerMethod0? = null,
+    ): UniffiVTableCallbackInterfaceCoreListener(`uniffiFree`,`uniffiClone`,`changed`,), Structure.ByValue
+
+   internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceCoreListener) {
+        `uniffiFree` = other.`uniffiFree`
+        `uniffiClone` = other.`uniffiClone`
+        `changed` = other.`changed`
+    }
+
+}
 
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
@@ -677,6 +699,22 @@ internal object IntegrityCheckingUniffiLib {
     internal fun ensureInitialized() = Unit
     external fun uniffi_tl_mobile_checksum_func_build_info(
     ): Int
+    external fun uniffi_tl_mobile_checksum_func_data_dir(
+    ): Int
+    external fun uniffi_tl_mobile_checksum_func_init(
+    ): Int
+    external fun uniffi_tl_mobile_checksum_func_list_servers(
+    ): Int
+    external fun uniffi_tl_mobile_checksum_func_list_tunnels(
+    ): Int
+    external fun uniffi_tl_mobile_checksum_func_set_endpoint_mode(
+    ): Int
+    external fun uniffi_tl_mobile_checksum_func_start_tunnel(
+    ): Int
+    external fun uniffi_tl_mobile_checksum_func_stop_tunnel(
+    ): Int
+    external fun uniffi_tl_mobile_checksum_func_subscribe(
+    ): Int
     external fun uniffi_tl_mobile_checksum_func_start_forward(
     ): Int
     external fun uniffi_tl_mobile_checksum_method_forward_last_error(
@@ -688,6 +726,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_tl_mobile_checksum_method_forward_stop(
     ): Int
     external fun uniffi_tl_mobile_checksum_method_forward_traffic(
+    ): Int
+    external fun uniffi_tl_mobile_checksum_method_corelistener_changed(
     ): Int
     external fun ffi_tl_mobile_uniffi_contract_version(
     ): Int
@@ -705,6 +745,7 @@ internal object UniffiLib {
 
     init {
         Native.register(UniffiLib::class.java, findLibraryName(componentName = "tl_mobile"))
+        uniffiCallbackInterfaceCoreListener.register(this)
         
     }
 
@@ -723,8 +764,26 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_tl_mobile_fn_method_forward_traffic(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_tl_mobile_fn_init_callback_vtable_corelistener(`vtable`: UniffiVTableCallbackInterfaceCoreListener,
+    ): Unit
     external fun uniffi_tl_mobile_fn_func_build_info(uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_tl_mobile_fn_func_data_dir(uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_tl_mobile_fn_func_init(`dataDir`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_tl_mobile_fn_func_list_servers(uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_tl_mobile_fn_func_list_tunnels(uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_tl_mobile_fn_func_set_endpoint_mode(`mode`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_tl_mobile_fn_func_start_tunnel(`id`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_tl_mobile_fn_func_stop_tunnel(`id`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_tl_mobile_fn_func_subscribe(`listener`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     external fun uniffi_tl_mobile_fn_func_start_forward(`req`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
     external fun ffi_tl_mobile_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -849,6 +908,30 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_tl_mobile_checksum_func_build_info() and 0xFFFF) != 11498) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_tl_mobile_checksum_func_data_dir() and 0xFFFF) != 10353) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_tl_mobile_checksum_func_init() and 0xFFFF) != 46090) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_tl_mobile_checksum_func_list_servers() and 0xFFFF) != 50458) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_tl_mobile_checksum_func_list_tunnels() and 0xFFFF) != 55220) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_tl_mobile_checksum_func_set_endpoint_mode() and 0xFFFF) != 42439) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_tl_mobile_checksum_func_start_tunnel() and 0xFFFF) != 10326) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_tl_mobile_checksum_func_stop_tunnel() and 0xFFFF) != 24708) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_tl_mobile_checksum_func_subscribe() and 0xFFFF) != 44760) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_tl_mobile_checksum_func_start_forward() and 0xFFFF) != 48764) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -865,6 +948,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_tl_mobile_checksum_method_forward_traffic() and 0xFFFF) != 5989) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_tl_mobile_checksum_method_corelistener_changed() and 0xFFFF) != 58875) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
 }
@@ -958,7 +1044,38 @@ object UniffiWithHandle
  *
  * @suppress
  * */
-object NoHandle
+object NoHandle// Magic number for the Rust proxy to call using the same mechanism as every other method,
+// to free the callback once it's dropped by Rust.
+internal const val IDX_CALLBACK_FREE = 0
+// Callback return codes
+internal const val UNIFFI_CALLBACK_SUCCESS = 0
+internal const val UNIFFI_CALLBACK_ERROR = 1
+internal const val UNIFFI_CALLBACK_UNEXPECTED_ERROR = 2
+
+/**
+ * @suppress
+ */
+public abstract class FfiConverterCallbackInterface<CallbackInterface: Any>: FfiConverter<CallbackInterface, Long> {
+    internal val handleMap = UniffiHandleMap<CallbackInterface>()
+
+    internal fun drop(handle: Long) {
+        handleMap.remove(handle)
+    }
+
+    override fun lift(value: Long): CallbackInterface {
+        return handleMap.get(value)
+    }
+
+    override fun read(buf: ByteBuffer) = lift(buf.getLong())
+
+    override fun lower(value: CallbackInterface) = handleMap.insert(value)
+
+    override fun allocationSize(value: CallbackInterface) = 8UL
+
+    override fun write(value: CallbackInterface, buf: ByteBuffer) {
+        buf.putLong(lower(value))
+    }
+}
 /**
  * The cleaner interface for Object finalization code to run.
  * This is the entry point to any implementation that we're using.
@@ -1077,6 +1194,29 @@ public object FfiConverterUInt: FfiConverter<UInt, Int> {
 /**
  * @suppress
  */
+public object FfiConverterInt: FfiConverter<Int, Int> {
+    override fun lift(value: Int): Int {
+        return value
+    }
+
+    override fun read(buf: ByteBuffer): Int {
+        return buf.getInt()
+    }
+
+    override fun lower(value: Int): Int {
+        return value
+    }
+
+    override fun allocationSize(value: Int) = 4UL
+
+    override fun write(value: Int, buf: ByteBuffer) {
+        buf.putInt(value)
+    }
+}
+
+/**
+ * @suppress
+ */
 public object FfiConverterULong: FfiConverter<ULong, Long> {
     override fun lift(value: Long): ULong {
         return value.toULong()
@@ -1094,6 +1234,29 @@ public object FfiConverterULong: FfiConverter<ULong, Long> {
 
     override fun write(value: ULong, buf: ByteBuffer) {
         buf.putLong(value.toLong())
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterBoolean: FfiConverter<Boolean, Byte> {
+    override fun lift(value: Byte): Boolean {
+        return value.toInt() != 0
+    }
+
+    override fun read(buf: ByteBuffer): Boolean {
+        return lift(buf.get())
+    }
+
+    override fun lower(value: Boolean): Byte {
+        return if (value) 1.toByte() else 0.toByte()
+    }
+
+    override fun allocationSize(value: Boolean) = 1UL
+
+    override fun write(value: Boolean, buf: ByteBuffer) {
+        buf.put(lower(value))
     }
 }
 
@@ -1501,6 +1664,52 @@ public object FfiConverterTypeForward: FfiConverter<Forward, Long> {
 
 
 /**
+ * 切「内网 / 外网」的结果：换了几条、哪几条没换过来。
+ */
+data class EndpointSwitch (
+    var `mode`: kotlin.String
+    , 
+    var `reconnected`: kotlin.UInt
+    , 
+    var `failures`: List<kotlin.String>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeEndpointSwitch: FfiConverterRustBuffer<EndpointSwitch> {
+    override fun read(buf: ByteBuffer): EndpointSwitch {
+        return EndpointSwitch(
+            FfiConverterString.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterSequenceString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: EndpointSwitch) = (
+            FfiConverterString.allocationSize(value.`mode`) +
+            FfiConverterUInt.allocationSize(value.`reconnected`) +
+            FfiConverterSequenceString.allocationSize(value.`failures`)
+    )
+
+    override fun write(value: EndpointSwitch, buf: ByteBuffer) {
+            FfiConverterString.write(value.`mode`, buf)
+            FfiConverterUInt.write(value.`reconnected`, buf)
+            FfiConverterSequenceString.write(value.`failures`, buf)
+    }
+}
+
+
+
+/**
  * 一条 `-L` 转发的启动参数（A0 spike 只支持密码登录）。
  */
 data class ForwardRequest (
@@ -1600,6 +1809,111 @@ public object FfiConverterTypeForwardRequest: FfiConverterRustBuffer<ForwardRequ
 
 
 /**
+ * 一台服务器（桌面术语里叫「隧道」）在手机上的样子。
+ *
+ * 只带界面要用的字段：凭据、keepalive 这些不出现——手机只消费，不配置。
+ */
+data class ServerInfo (
+    var `id`: kotlin.String
+    , 
+    var `name`: kotlin.String
+    , 
+    /**
+     * `ssh` / `local`（手机上没有 `local`，保留字段是为了映射不丢信息）。
+     */
+    var `kind`: kotlin.String
+    , 
+    /**
+     * 默认入口（旧配置的唯一入口）。
+     */
+    var `host`: kotlin.String
+    , 
+    var `port`: kotlin.UShort
+    , 
+    var `username`: kotlin.String
+    , 
+    var `enabled`: kotlin.Boolean
+    , 
+    /**
+     * 还没有登录材料：界面据此提示「这台还没有登录材料」。
+     */
+    var `needsCredential`: kotlin.Boolean
+    , 
+    var `sessionError`: kotlin.String?
+    , 
+    var `hostKeyFingerprint`: kotlin.String?
+    , 
+    /**
+     * 内网 / 外网入口，已经格式化成 `host:port`；`None` = 没配这条。
+     */
+    var `endpointLan`: kotlin.String?
+    , 
+    var `endpointWan`: kotlin.String?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeServerInfo: FfiConverterRustBuffer<ServerInfo> {
+    override fun read(buf: ByteBuffer): ServerInfo {
+        return ServerInfo(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterUShort.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ServerInfo) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterString.allocationSize(value.`kind`) +
+            FfiConverterString.allocationSize(value.`host`) +
+            FfiConverterUShort.allocationSize(value.`port`) +
+            FfiConverterString.allocationSize(value.`username`) +
+            FfiConverterBoolean.allocationSize(value.`enabled`) +
+            FfiConverterBoolean.allocationSize(value.`needsCredential`) +
+            FfiConverterOptionalString.allocationSize(value.`sessionError`) +
+            FfiConverterOptionalString.allocationSize(value.`hostKeyFingerprint`) +
+            FfiConverterOptionalString.allocationSize(value.`endpointLan`) +
+            FfiConverterOptionalString.allocationSize(value.`endpointWan`)
+    )
+
+    override fun write(value: ServerInfo, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterString.write(value.`kind`, buf)
+            FfiConverterString.write(value.`host`, buf)
+            FfiConverterUShort.write(value.`port`, buf)
+            FfiConverterString.write(value.`username`, buf)
+            FfiConverterBoolean.write(value.`enabled`, buf)
+            FfiConverterBoolean.write(value.`needsCredential`, buf)
+            FfiConverterOptionalString.write(value.`sessionError`, buf)
+            FfiConverterOptionalString.write(value.`hostKeyFingerprint`, buf)
+            FfiConverterOptionalString.write(value.`endpointLan`, buf)
+            FfiConverterOptionalString.write(value.`endpointWan`, buf)
+    }
+}
+
+
+
+/**
  * 累计流量快照（界面自己两次采样做差）。
  */
 data class TrafficCount (
@@ -1635,6 +1949,118 @@ public object FfiConverterTypeTrafficCount: FfiConverterRustBuffer<TrafficCount>
     override fun write(value: TrafficCount, buf: ByteBuffer) {
             FfiConverterULong.write(value.`up`, buf)
             FfiConverterULong.write(value.`down`, buf)
+    }
+}
+
+
+
+/**
+ * 一条服务（桌面术语里叫「端口转发」）在手机上的样子。
+ */
+data class TunnelInfo (
+    var `id`: kotlin.String
+    , 
+    var `name`: kotlin.String
+    , 
+    var `serverId`: kotlin.String
+    , 
+    /**
+     * 本地监听地址（`127.0.0.x:port`）——内置浏览器直接拿它当 URL。
+     */
+    var `localHost`: kotlin.String
+    , 
+    var `localPort`: kotlin.UShort
+    , 
+    var `remoteHost`: kotlin.String
+    , 
+    var `remotePort`: kotlin.UShort
+    , 
+    var `scheme`: kotlin.String
+    , 
+    /**
+     * `stopped` / `connecting` / `needs_trust` / `running` / `backoff` / `error`（与桌面同词）。
+     */
+    var `state`: kotlin.String
+    , 
+    var `lastError`: kotlin.String?
+    , 
+    var `inApp`: kotlin.Boolean
+    , 
+    var `autoStart`: kotlin.Boolean
+    , 
+    var `appOrder`: kotlin.Int
+    , 
+    var `openPath`: kotlin.String
+    , 
+    var `note`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeTunnelInfo: FfiConverterRustBuffer<TunnelInfo> {
+    override fun read(buf: ByteBuffer): TunnelInfo {
+        return TunnelInfo(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterUShort.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterUShort.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: TunnelInfo) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterString.allocationSize(value.`serverId`) +
+            FfiConverterString.allocationSize(value.`localHost`) +
+            FfiConverterUShort.allocationSize(value.`localPort`) +
+            FfiConverterString.allocationSize(value.`remoteHost`) +
+            FfiConverterUShort.allocationSize(value.`remotePort`) +
+            FfiConverterString.allocationSize(value.`scheme`) +
+            FfiConverterString.allocationSize(value.`state`) +
+            FfiConverterOptionalString.allocationSize(value.`lastError`) +
+            FfiConverterBoolean.allocationSize(value.`inApp`) +
+            FfiConverterBoolean.allocationSize(value.`autoStart`) +
+            FfiConverterInt.allocationSize(value.`appOrder`) +
+            FfiConverterString.allocationSize(value.`openPath`) +
+            FfiConverterString.allocationSize(value.`note`)
+    )
+
+    override fun write(value: TunnelInfo, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterString.write(value.`serverId`, buf)
+            FfiConverterString.write(value.`localHost`, buf)
+            FfiConverterUShort.write(value.`localPort`, buf)
+            FfiConverterString.write(value.`remoteHost`, buf)
+            FfiConverterUShort.write(value.`remotePort`, buf)
+            FfiConverterString.write(value.`scheme`, buf)
+            FfiConverterString.write(value.`state`, buf)
+            FfiConverterOptionalString.write(value.`lastError`, buf)
+            FfiConverterBoolean.write(value.`inApp`, buf)
+            FfiConverterBoolean.write(value.`autoStart`, buf)
+            FfiConverterInt.write(value.`appOrder`, buf)
+            FfiConverterString.write(value.`openPath`, buf)
+            FfiConverterString.write(value.`note`, buf)
     }
 }
 
@@ -1789,6 +2215,71 @@ public object FfiConverterTypeMobileError : FfiConverterRustBuffer<MobileExcepti
 
 
 
+
+/**
+ * 状态变更回调：核心内部广播（隧道状态、配置变化）统一转成一次 `changed()`。
+ */
+public interface CoreListener {
+    
+    /**
+     * 有东西变了，**重新拉一次** `list_servers` / `list_tunnels` 即可（不做增量）。
+     */
+    fun `changed`()
+    
+    companion object
+}
+
+
+
+// Put the implementation in an object so we don't pollute the top-level namespace
+internal object uniffiCallbackInterfaceCoreListener {
+    internal object `changed`: UniffiCallbackInterfaceCoreListenerMethod0 {
+        override fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeCoreListener.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`changed`(
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+
+    internal object uniffiFree: UniffiCallbackInterfaceFree {
+        override fun callback(handle: Long) {
+            FfiConverterTypeCoreListener.handleMap.remove(handle)
+        }
+    }
+
+    internal object uniffiClone: UniffiCallbackInterfaceClone {
+        override fun callback(handle: Long): Long {
+            return FfiConverterTypeCoreListener.handleMap.clone(handle)
+        }
+    }
+
+    internal var vtable = UniffiVTableCallbackInterfaceCoreListener.UniffiByValue(
+        uniffiFree,
+        uniffiClone,
+        `changed`,
+    )
+
+    // Registers the foreign callback with the Rust side.
+    // This method is generated for each callback interface.
+    internal fun register(lib: UniffiLib) {
+        lib.uniffi_tl_mobile_fn_init_callback_vtable_corelistener(vtable)
+    }
+}
+
+/**
+ * The ffiConverter which transforms the Callbacks in to handles to pass to Rust.
+ *
+ * @suppress
+ */
+public object FfiConverterTypeCoreListener: FfiConverterCallbackInterface<CoreListener>()
+
+
+
+
 /**
  * @suppress
  */
@@ -1816,6 +2307,90 @@ public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?>
             FfiConverterString.write(value, buf)
         }
     }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.String>> {
+    override fun read(buf: ByteBuffer): List<kotlin.String> {
+        val len = buf.getInt()
+        return List<kotlin.String>(len) {
+            FfiConverterString.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<kotlin.String>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterString.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<kotlin.String>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterString.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeServerInfo: FfiConverterRustBuffer<List<ServerInfo>> {
+    override fun read(buf: ByteBuffer): List<ServerInfo> {
+        val len = buf.getInt()
+        return List<ServerInfo>(len) {
+            FfiConverterTypeServerInfo.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<ServerInfo>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeServerInfo.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<ServerInfo>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeServerInfo.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeTunnelInfo: FfiConverterRustBuffer<List<TunnelInfo>> {
+    override fun read(buf: ByteBuffer): List<TunnelInfo> {
+        val len = buf.getInt()
+        return List<TunnelInfo>(len) {
+            FfiConverterTypeTunnelInfo.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<TunnelInfo>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeTunnelInfo.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<TunnelInfo>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeTunnelInfo.write(it, buf)
+        }
+    }
 } fun `buildInfo`(): kotlin.String {
             return FfiConverterString.lift(
     uniffiRustCall() { _status ->
@@ -1825,6 +2400,121 @@ public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?>
 }
     )
     }
+    
+
+        /**
+         * 核心现在用哪个数据目录（界面「导出日志」之类要显示）。
+         */
+    @Throws(MobileException::class) fun `dataDir`(): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(MobileException) { _status ->
+    UniffiLib.uniffi_tl_mobile_fn_func_data_dir(
+    
+        _status)
+}
+    )
+    }
+    
+
+        /**
+         * 初始化核心：建数据目录、装配 `Services`。**幂等**，重复调用不做任何事。
+         */
+    @Throws(MobileException::class) fun `init`(`dataDir`: kotlin.String)
+        = 
+    uniffiRustCallWithError(MobileException) { _status ->
+    UniffiLib.uniffi_tl_mobile_fn_func_init(
+    
+        
+        FfiConverterString.lower(`dataDir`),_status)
+}
+    
+    
+
+        /**
+         * 服务器（= 隧道）列表。手机上只读，配置只能从导入通道进来。
+         */
+    @Throws(MobileException::class) fun `listServers`(): List<ServerInfo> {
+            return FfiConverterSequenceTypeServerInfo.lift(
+    uniffiRustCallWithError(MobileException) { _status ->
+    UniffiLib.uniffi_tl_mobile_fn_func_list_servers(
+    
+        _status)
+}
+    )
+    }
+    
+
+        /**
+         * 服务（= 端口转发）列表，带运行状态。
+         */
+    @Throws(MobileException::class) fun `listTunnels`(): List<TunnelInfo> {
+            return FfiConverterSequenceTypeTunnelInfo.lift(
+    uniffiRustCallWithError(MobileException) { _status ->
+    UniffiLib.uniffi_tl_mobile_fn_func_list_tunnels(
+    
+        _status)
+}
+    )
+    }
+    
+
+        /**
+         * 告诉核心「我现在在内网还是外网」：它会按新入口重连正在连着的会话。
+         *
+         * 位置是**客户端偏好**（存手机本地），核心只在内存里记着。
+         */
+    @Throws(MobileException::class) fun `setEndpointMode`(`mode`: kotlin.String): EndpointSwitch {
+            return FfiConverterTypeEndpointSwitch.lift(
+    uniffiRustCallWithError(MobileException) { _status ->
+    UniffiLib.uniffi_tl_mobile_fn_func_set_endpoint_mode(
+    
+        
+        FfiConverterString.lower(`mode`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * 启动一条服务。已在跑时幂等（规则在核心的状态机里）。
+         */
+    @Throws(MobileException::class) fun `startTunnel`(`id`: kotlin.String)
+        = 
+    uniffiRustCallWithError(MobileException) { _status ->
+    UniffiLib.uniffi_tl_mobile_fn_func_start_tunnel(
+    
+        
+        FfiConverterString.lower(`id`),_status)
+}
+    
+    
+
+        /**
+         * 停止一条服务。
+         */
+    @Throws(MobileException::class) fun `stopTunnel`(`id`: kotlin.String)
+        = 
+    uniffiRustCallWithError(MobileException) { _status ->
+    UniffiLib.uniffi_tl_mobile_fn_func_stop_tunnel(
+    
+        
+        FfiConverterString.lower(`id`),_status)
+}
+    
+    
+
+        /**
+         * 订阅状态变更。重复调用会挂多条回调，调用方自己保证只订阅一次。
+         */
+    @Throws(MobileException::class) fun `subscribe`(`listener`: CoreListener)
+        = 
+    uniffiRustCallWithError(MobileException) { _status ->
+    UniffiLib.uniffi_tl_mobile_fn_func_subscribe(
+    
+        
+        FfiConverterTypeCoreListener.lower(`listener`),_status)
+}
+    
     
 
         /**

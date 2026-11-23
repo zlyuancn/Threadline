@@ -6,6 +6,7 @@
 uniffi::setup_scaffolding!();
 
 pub mod api;
+pub mod core;
 pub mod forward;
 
 #[uniffi::export]

@@ -823,3 +823,34 @@ Expected: 全绿；`verify.ps1` 仍是 ASCII-only（Windows PowerShell 5.1 读 A
 
 **真机项**：`docs/TESTPLAN.md` 第七节 E-01…E-07（重点：切换后「在跑的转发」全部恢复、缺入口不回退、
 位置持久化与核心重启后重新推送）。
+
+## Task A1.2 执行记录（2026-11-23）
+
+**做了什么**（门面从「spike 只起一条转发」变成「持有核心服务集」）：
+
+| 文件 | 改动 |
+|---|---|
+| `crates/tl-mobile/src/core.rs`（新） | `CoreHandle { runtime, services, data_dir }` + 进程级 `OnceLock`；装配 `CredentialStore` / `ServerStore` / `TunnelStore` / `RuntimeStore`（`run_mode = Manual`、`identity = user:android`）→ `Services::new`；`init` 幂等 |
+| 同上（导出） | `data_dir` / `list_servers` / `list_tunnels` / `start_tunnel` / `stop_tunnel` / `set_endpoint_mode` / `subscribe(CoreListener)`；**不导出 `create_*` / `patch_*`** |
+| `crates/tl-mobile/src/api.rs` | 三个 `uniffi::Record`：`ServerInfo`（含 `endpoint_lan` / `endpoint_wan` 已格式化成 `host:port`）、`TunnelInfo`（含 `state` / `last_error` / `app_order`）、`EndpointSwitch { mode, reconnected, failures }` |
+| `crates/tl-mobile/src/forward.rs` | `state_word()` 挪进 `core.rs` 共用，spike 的 `start_forward` 保留（A5 再决定去留） |
+| `crates/tl-core/src/lib.rs` | `interface` 改为 `#[cfg(not(target_os = "android"))]`——手机的 core 不跑 HTTP 控制面 |
+| `android/…/uniffi/tl_mobile/tl_mobile.kt` | 按 NDK 产物重新生成（`cargo run -p tl-mobile --bin uniffi-bindgen -- generate --library target/aarch64-linux-android/release/libtl_mobile.so --language kotlin --out-dir android/app/src/main/java`） |
+
+**验收**：`cargo test`（core 286 / protocol 25 / mobile 2）、`clippy -D warnings`、`fmt --check`、msocheck 全绿；
+`cargo ndk -t arm64-v8a build -p tl-mobile --release` 通过；`gradlew :app:compileDebugKotlin` 与 `:app:assembleDebug`
+均通过（debug APK 15.47 MB，arm64 `libtl_mobile.so` 8.01 MB）。新增单测
+`facade_reads_the_data_dir_and_maps_records`：直接往数据目录写 `servers.json` / `tunnels.json`，验证
+「磁盘 → Kotlin 形状」这条链（入口格式化、`needs_credential`、状态词 `stopped`、切位置幂等、非法位置报错）。
+
+**踩到的点**：
+
+1. **只能有一个 `#[test]`**：`CORE` 是进程级 `OnceLock`，`init` 全局只生效一次；多测试并行会互相踩。
+2. `TunnelDto` 的 `auto_start` **没有 serde 默认值**，测试夹具必须显式给；其余字段都有默认，所以夹具用 JSON 建
+   （手写结构体只会把测试和字段增减绑死）。
+3. UniFFI 0.32 的函数名是 **camelCase**（`listServers` / `setEndpointMode`），`init` 生成成 ``fun `init` ``；
+   回调接口是 `CoreListener`，Kotlin 侧实现 `changed()` 即可。
+4. 绑定**必须**从 NDK 产物生成：宿主的 `target/debug/*.dll` 不是 ELF，`--library` 读不了。
+5. 体积：A0 只有数据面（6.33 MB `.so` / 7.43 MB APK）；接上 `Services` 后 8.01 MB / 15.47 MB。
+   摘掉 `interface` 只省 0.24 MB——大头是 `tl-core` 的 models/business 与 JNA。**A5 需要单独做体积收口**
+   （strip / `opt-level = "z"` / 只发 arm64 / 视情况裁 axum 之外的未用依赖）。

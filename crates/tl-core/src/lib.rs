@@ -7,5 +7,8 @@
 
 pub mod business;
 pub mod foundation;
+/// **桌面专属**：HTTP 控制面。手机上没有第二个进程要用它，
+/// 多一层 axum + token 只是体积与攻击面（设计「对 CAW 的偏离」）。
+#[cfg(not(target_os = "android"))]
 pub mod interface;
 pub mod models;

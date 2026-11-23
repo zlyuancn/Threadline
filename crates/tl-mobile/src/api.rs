@@ -2,6 +2,59 @@
 //!
 //! 纪律：这里只有**值类型与映射**，没有判定规则（规则在 `tl-core` 的 models 里）。
 
+/// 一台服务器（桌面术语里叫「隧道」）在手机上的样子。
+///
+/// 只带界面要用的字段：凭据、keepalive 这些不出现——手机只消费，不配置。
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ServerInfo {
+    pub id: String,
+    pub name: String,
+    /// `ssh` / `local`（手机上没有 `local`，保留字段是为了映射不丢信息）。
+    pub kind: String,
+    /// 默认入口（旧配置的唯一入口）。
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub enabled: bool,
+    /// 还没有登录材料：界面据此提示「这台还没有登录材料」。
+    pub needs_credential: bool,
+    pub session_error: Option<String>,
+    pub host_key_fingerprint: Option<String>,
+    /// 内网 / 外网入口，已经格式化成 `host:port`；`None` = 没配这条。
+    pub endpoint_lan: Option<String>,
+    pub endpoint_wan: Option<String>,
+}
+
+/// 一条服务（桌面术语里叫「端口转发」）在手机上的样子。
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct TunnelInfo {
+    pub id: String,
+    pub name: String,
+    pub server_id: String,
+    /// 本地监听地址（`127.0.0.x:port`）——内置浏览器直接拿它当 URL。
+    pub local_host: String,
+    pub local_port: u16,
+    pub remote_host: String,
+    pub remote_port: u16,
+    pub scheme: String,
+    /// `stopped` / `connecting` / `needs_trust` / `running` / `backoff` / `error`（与桌面同词）。
+    pub state: String,
+    pub last_error: Option<String>,
+    pub in_app: bool,
+    pub auto_start: bool,
+    pub app_order: i32,
+    pub open_path: String,
+    pub note: String,
+}
+
+/// 切「内网 / 外网」的结果：换了几条、哪几条没换过来。
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct EndpointSwitch {
+    pub mode: String,
+    pub reconnected: u32,
+    pub failures: Vec<String>,
+}
+
 /// 一条 `-L` 转发的启动参数（A0 spike 只支持密码登录）。
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ForwardRequest {

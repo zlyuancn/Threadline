@@ -8,7 +8,7 @@
 | 批次 | 状态 | 详情 |
 |---|---|---|
 | B7 收口（环境验证 + 安装实装） | 🚧 进行中 | `docs/TESTPLAN.md` |
-| 安卓端 A0–A5（`-L` + 内置浏览器） | 🚧 A0 已完成（2026-11-21 真机通过）；设计文档已修订（2026-11-23）；**A1 进行中（A1.0 协议 + 桌面侧已落地，A1.1/A1.2 待做）** | `docs/plans/2026-11-19-android-client-design.md`、`docs/plans/2026-11-19-android-client-plan.md` |
+| 安卓端 A0–A5（`-L` + 内置浏览器） | 🚧 A0 已完成（2026-11-21 真机通过）；设计已修订；**A1 进行中：A1.0（协议 + 桌面侧）与 A1.2（门面）已落地，剩 A1.3 Keystore 与 A1.4 Compose 骨架** | `docs/plans/2026-11-19-android-client-design.md`、`docs/plans/2026-11-19-android-client-plan.md` |
 | 服务器管理 P2 · 终端 | 🚧 代码侧完成（2026-11-19），真机待验 | `docs/plans/2026-11-19-server-terminal-design.md`、`docs/plans/2026-11-19-server-terminal-plan.md` |
 
 代码侧 B0–B6 已全部完成（见 `DONE.md`）。剩下的都是**只能在真机上做**的验证。
@@ -57,10 +57,18 @@ C 档（DNS 劫持）留后续。技术栈：Kotlin + Compose + Rust 共享核�
   单测：core 286（+1 接口）、前端 192（+5 入口折叠）。真机项见 `docs/TESTPLAN.md` E-01…E-07。
 - [ ] **A1.0 真机点检**：按 `docs/TESTPLAN.md` 的 E-01…E-07 跑一遍，重点看「切换时在跑的转发全部恢复」
   与「只填一条入口时另一边报错不回退」。
-- [ ] A1 骨架：`tl-core` 安卓分流已提前落地一部分（`interface` 在 `cfg(not(android))` 之外的模块已能交叉编译、
-  `secret` 给了明确报错的安卓分支）；剩下 Keystore 桥、`atomic.rs` 的 rename 分支、Compose 工程与前台服务、
-  以及接 `Services` + `business::tunnel_runner`（keeper）让断线能自动恢复。
-- [ ] A2 转发管理：列表、增删改、启停、主机密钥确认、退避重连（复用现有模型）
+- [x] **A1.2 门面（2026-11-23 完成）**：`crates/tl-mobile/src/core.rs` 持 `Services` + tokio 运行时 + 数据目录
+  （`init` 幂等），导出 `data_dir` / `list_servers` / `list_tunnels` / `start_tunnel` / `stop_tunnel` /
+  `set_endpoint_mode` / `subscribe(CoreListener)`；`ServerInfo` / `TunnelInfo` / `EndpointSwitch` 三个 Record 在
+  `api.rs`，映射只在门面（`TunnelState` 词与桌面同一份）。**不导出任何 `create_*` / `patch_*`**（手机只消费）。
+  同批把 `tl-core` 的 `interface` 从安卓构建里摘掉（`#[cfg(not(target_os = "android"))]`，设计「对 CAW 的偏离」）。
+  Kotlin 绑定已按 NDK 产物重新生成（`uniffi-bindgen --library … .so`），`gradlew :app:assembleDebug` 通过
+  （debug APK 15.47 MB，arm64 `.so` 8.01 MB）。单测：`facade_reads_the_data_dir_and_maps_records`（1 项）。
+  尚未接线到界面：`init` 的调用方是 A1.4 的 `CoreService`。
+- [ ] A1.3 Keystore：`foundation/secret.rs` 的安卓分支现在**直接报错**，手机存不了凭据；要按设计走 Kotlin 回调
+  （Keystore 持 AES-256-GCM 主密钥，Rust 只持密文 + nonce）。
+- [ ] A1.4 Compose 骨架：`CoreService`（`startForeground` + `init(dataDir)`）、3 个 tab、`subscribe` → `StateFlow`。
+- [ ] A2 转发管理：列表、增删改、启停、主机密钥确认、退避重连（复用现有模型；`tl-mobile` 已能启停，缺的是界面与 keeper）
 - [ ] A3 浏览器入口：WebView 宿主、回环别名开关、cookie 隔离验证、明文白名单
 - [ ] A4 前台服务：常驻通知、进程被杀恢复、Doze 引导、日志导出
 - [x] **调试通道（2026-11-23，debug-only）**：`TlAccessibilityService` + `ControlServer`（`LocalSocket` + `adb forward`
@@ -382,11 +390,11 @@ C 档（DNS 劫持）留后续。技术栈：Kotlin + Compose + Rust 共享核�
 - **已真机验证**：真实 sshd 打通并跑通数据面（T-01）；主机密钥确认 → 信任 → 重新启动的完整用户流程。
 - **未做**：断线恢复与 keepalive 失效（T-06/T-09）、UAC 自启实测、零登录会话实测、卸载残留检查、
   本机程序接域名的真机链路。
-- **下一步**：安卓端 **A0 已完成**（2026-11-21 真机通过）、**设计文档已修订**（`697232a`）、
-  **A1.0 协议 + 桌面侧已全部落地**（2026-11-23：双入口契约、`PUT /endpoint-mode`、侧栏二态开关、表单两条入口）。
-  接着按 `docs/plans/2026-11-19-android-client-plan.md` 推 **A1.2 门面**（`tl-mobile` 持 `Services`、导出
-  `list_servers` / `start` / `stop` / `set_endpoint_mode`），再进 **A1.1 平台分流补完**（Keystore / atomic / Compose）。
-  真机项先按 `docs/TESTPLAN.md` E-01…E-07 点检桌面侧。
+- **下一步**：安卓端 **A0 已完成**（2026-11-21 真机通过）、**设计已修订**、**A1.0（协议 + 桌面侧）与 A1.2（门面）
+  已落地**（2026-11-23）。接着按计划推 **A1.3 Keystore**（`secret.rs` 安卓分支现在直接报错，存不了凭据）
+  → **A1.4 Compose 骨架**（`CoreService` 调 `init`、3 个 tab、`subscribe` → `StateFlow`）→ **A1.5 导入通道**。
+  `tl-mobile` 已能启停与切位置，但界面上还没有调用方；keeper（断线自动恢复）仍由核心内部负责，A2 接界面。
+  真机项先按 `docs/TESTPLAN.md` 第七节（桌面）与第八节（安卓）点检。
   spike 的裸表单（`SpikeActivity` / `WebSpikeActivity`）只是验证工具，不得当作产品界面依据。
   桌面侧并行先解决"安全软件白名单"（否则面板无法连外部 SSH），其余按「待办」逐条验证。
 - **拍板记录**：
