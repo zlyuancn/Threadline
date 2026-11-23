@@ -531,3 +531,33 @@ Expected: 全绿；`verify.ps1` 仍是 ASCII-only（Windows PowerShell 5.1 读 A
    spike 没接。A1/A2 接 `Services` 时补上，并补测「飞行模式 30s → `backoff` → `running`」。
 5. **`adb exec-out run-as <pkg> cat app_webview/Default/Cookies | base64`** 是验证 cookie 归属的可靠手段
    （debug 包可直接读私有目录，无需 root）。
+
+## 调试通道：无障碍服务（2026-11-23，debug-only）
+
+**动因**：这台 Redmi（HyperOS）的「USB 安装」「USB 调试（安全设置）」在无 SIM 卡时被系统禁用，
+`adb shell input tap/text/keyevent` 一律抛 `SecurityException: Injecting input events requires INJECT_EVENTS`。
+真机验证需要「点按钮、填密码」，所以加了一条免 root 的替代通道。
+
+**实现**（文件都在 `android/app/src/main/java/cn/zly/threadline/`）：
+
+| 文件 | 作用 |
+|---|---|
+| `TlAccessibilityService.kt` | 无障碍服务，`onServiceConnected` 时启动控制口 |
+| `ControlServer.kt` | `LocalServerSocket("tl-control")`，行式 JSON：`ping` / `windows` / `dump` / `click` / `tap` / `setText` / `global` |
+| `res/xml/accessibility_service_config.xml` | `canRetrieveWindowContent` + `canPerformGestures` + `flagRetrieveInteractiveWindows` 等 |
+
+用法：`adb forward tcp:9099 localabstract:tl-control`，之后向 `127.0.0.1:9099` 写一行 JSON、读回一行 JSON。
+
+**实测结论**（详细版见工作区 `docs/plans/2026-11-21-android-a11y-automation.md`）：
+
+- 能读界面树（系统设置 10 节点 / 桌面 101 节点）、跨 App `ACTION_CLICK`、`dispatchGesture` 坐标点击、
+  `ACTION_SET_TEXT` 写输入（写入后能读回同一字符串）、`GLOBAL_ACTION_BACK/HOME`；
+- **硬限制**：`开发者选项` 这类系统窗口 `active+focused` 但 `getRoot()==null`，无障碍完全不可访问
+  （`uiautomator dump` 反而能读，说明是无障碍权限模型隔离）；
+- **易踩**：`service.windows` 里 `com.miui.home`（TYPE_SYSTEM, layer=2）排在 `active` 的 settings 之前，
+  直接取 `windows.firstNotNullOfOrNull { it.root }` 会读到桌面并误判「页面不可访问」——必须按
+  `rootInActiveWindow` → `isActive` → `isFocused` → 最大 `layer` 的 `TYPE_APPLICATION` 兜底；
+- **易踩**：覆盖安装 APK 会清空无障碍授权（`Enabled services: {}`），行为不稳定（两次里一次清空）；
+  `am force-stop` 后服务也不会自动恢复绑定；
+- **A5 口子**：这些文件必须挪出 release 构建（`src/debug` 或 `debugImplementation`），否则商店包会带一个
+  可被 adb 接管界面的服务。

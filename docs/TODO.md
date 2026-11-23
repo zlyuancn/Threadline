@@ -55,6 +55,14 @@ C 档（DNS 劫持）留后续。技术栈：Kotlin + Compose + Rust 共享核�
 - [ ] A2 转发管理：列表、增删改、启停、主机密钥确认、退避重连（复用现有模型）
 - [ ] A3 浏览器入口：WebView 宿主、回环别名开关、cookie 隔离验证、明文白名单
 - [ ] A4 前台服务：常驻通知、进程被杀恢复、Doze 引导、日志导出
+- [x] **调试通道（2026-11-23，debug-only）**：`TlAccessibilityService` + `ControlServer`（`LocalSocket` + `adb forward`
+  行式 JSON），解决「MIUI 无 SIM 卡时 `adb shell input` 被 `INJECT_EVENTS` 拦死」。能读界面树、按文本/坐标点击、
+  写输入、全局导航（实测：系统设置页 10 节点、桌面 101 节点；点「返回」真跳转；写 `VISIBLE-CHECK-123` 能读回）。
+  用法：`adb forward tcp:9099 localabstract:tl-control`，命令见 `ControlServer.kt` 头注释。详见
+  `docs/plans/2026-11-19-android-client-plan.md`「调试通道」节。**三条边界**：① 部分系统窗口 `getRoot()==null`
+  （实测开发者选项）完全不可访问；② 覆盖安装 APK 会清空无障碍授权（需引导重开）；③ `rootInActiveWindow` 常为 null
+  且 `windows` 里桌面排最前，取根须按 active → focused → 最大 layer 兜底。
+  **A5 门禁必须加一条：这些 debug 专用文件不得进 release 包**（移到 `src/debug` 或 `debugImplementation`）。
 - [ ] A5 门禁：msocheck 纳入 `crates/tl-mobile`（+R7 门面不得藏规则）、`verify.ps1` 增 NDK 与 Gradle 两关
 - [x] **门禁已补跑（2026-11-19 GREEN）**：关掉桌面 App 后 `scripts/verify.ps1` 全绿——
   core 262 + main 11 + wake 18 + protocol 24 + mobile 1、前端 156、agent 9、msocheck 44。
