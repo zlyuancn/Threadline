@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Threadline Spike</string>
+    <string name="a11y_service_description">仅供开发调试：开启后电脑可通过 adb 执行点击与文本输入，用于真机自动化验证（debug 包）。</string>
+</resources>

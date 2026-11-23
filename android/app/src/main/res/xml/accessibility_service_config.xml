@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  仅 debug 自动化用的无障碍配置：
+  - canRetrieveWindowContent：读界面树，替代「截图猜坐标」
+  - canPerformGestures：坐标点击（performAction 点不动的控件用它兜底）
+  - flagReportViewIds：dump 时能带上 viewId，定位更稳
+-->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeAllMask"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagDefault|flagReportViewIds|flagIncludeNotImportantViews|flagRetrieveInteractiveWindows"
+    android:canPerformGestures="true"
+    android:canRetrieveWindowContent="true"
+    android:description="@string/a11y_service_description"
+    android:notificationTimeout="100" />

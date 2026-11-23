@@ -9,6 +9,21 @@
         android:networkSecurityConfig="@xml/network_security_config"
         android:usesCleartextTraffic="false">
 
+        <!-- 仅 debug 包启用的自动化通道：小米的「USB 调试（安全设置）」要 SIM 卡，
+             adb shell input 被 INJECT_EVENTS 拦死，无障碍是免 root 的替代路径。 -->
+        <service
+            android:name=".TlAccessibilityService"
+            android:exported="true"
+            android:label="Threadline 控制（仅调试）"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
+        </service>
+
         <activity
             android:name=".WebSpikeActivity"
             android:exported="false"

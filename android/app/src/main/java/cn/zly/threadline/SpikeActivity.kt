@@ -91,6 +91,9 @@ class SpikeActivity : Activity() {
 
         setContentView(ScrollView(this).apply { addView(root) })
         Log.i(TAG, buildInfo())
+
+        // 调试通道在前台也起一份：无障碍未连时也能拿到 "accessibility not connected" 的明确答复。
+        ControlServer.start(this)
     }
 
     private fun field(parent: LinearLayout, label: String, value: String, inputType: Int = InputType.TYPE_CLASS_TEXT): EditText {
