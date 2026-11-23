@@ -19,6 +19,8 @@ import type {
   CreateTunnelRequest,
   CredentialList,
   CredentialSummary,
+  EndpointKind,
+  EndpointModeResult,
   GatewayCaStatus,
   GatewayTrustResult,
   HostKeyView,
@@ -63,6 +65,9 @@ export const serversApi = {
   session: (id: string) => http.get<SessionState>(`/servers/${id}/session`),
   setEnabled: (id: string, enabled: boolean) =>
     http.post<ServerEnabledResult>(`/servers/${id}/enabled`, { enabled }),
+  /** 切「内网 / 外网」：核心记下位置，并把正在连着的会话按新入口重建。 */
+  setEndpointMode: (mode: EndpointKind) =>
+    http.put<EndpointModeResult>('/endpoint-mode', { mode }),
   disconnectSession: (id: string) =>
     http.post<SessionClosed>(`/servers/${id}/session/disconnect`),
   acceptHostKey: (id: string, req: AcceptHostKeyRequest) =>

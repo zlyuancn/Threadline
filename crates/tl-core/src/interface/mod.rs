@@ -22,13 +22,13 @@ use tl_protocol::{
     AcceptHostKeyRequest, AppGroupList, AutostartStatus, ContainerAction, ContainerActionResult,
     ContainerDetail, ContainerList, ContainerLogs, ContainerStats, CreateCredentialRequest,
     CreateServerRequest, CreateTunnelRequest, CredentialList, CredentialSummary,
-    DeleteAppGroupRequest, GatewayCaStatus, GatewayTrustResult, HealthResponse, HostKeyView,
-    HostsStatus, HostsSyncResult, LogsResponse, PatchCredentialRequest, PatchServerRequest,
-    PatchTunnelRequest, ProbeDraftRequest, ProbeServerReport, ProxySyncResult,
+    DeleteAppGroupRequest, EndpointModeResult, GatewayCaStatus, GatewayTrustResult, HealthResponse,
+    HostKeyView, HostsStatus, HostsSyncResult, LogsResponse, PatchCredentialRequest,
+    PatchServerRequest, PatchTunnelRequest, ProbeDraftRequest, ProbeServerReport, ProxySyncResult,
     RenameAppGroupRequest, ReorderAppRequest, ServerDto, ServerEnabledResult, ServerList,
     ServerOverview, SessionClosed, SessionState, SetAppGroupsRequest, SetAutostartRequest,
-    SetServerEnabledRequest, ShutdownAccepted, TunnelList, TunnelView, VmAction, VmActionResult,
-    VmDetail, VmList, WhoamiResponse, API_PREFIX,
+    SetEndpointModeRequest, SetServerEnabledRequest, ShutdownAccepted, TunnelList, TunnelView,
+    VmAction, VmActionResult, VmDetail, VmList, WhoamiResponse, API_PREFIX,
 };
 
 use crate::business::admin::ConsoleGuard;
@@ -205,6 +205,12 @@ pub fn router(state: Arc<AppState>) -> Router {
         // 放在顶层而不是 /servers 下：`/servers/{id}` 是动态段，同层级再加一个
         // 静态段会被它抢走（表现为 405 Method Not Allowed）。
         .route(&format!("{API_PREFIX}/probe-draft"), post(probe_draft))
+        // 网络位置（内网 / 外网）：位置是客户端偏好，核心只在内存里记着。
+        // 顶层静态段，避开 `/servers/{id}` 这个动态段。
+        .route(
+            &format!("{API_PREFIX}/endpoint-mode"),
+            put(set_endpoint_mode),
+        )
         .route(
             &format!("{API_PREFIX}/servers/{{id}}/hostkey"),
             get(host_key),
@@ -401,6 +407,19 @@ async fn set_server_enabled(
         session_connected: connected,
         affected_forwards: affected,
     }))
+}
+
+/// 切「内网 / 外网」：只改核心内存里的位置，并按新入口重建正在连着的会话。
+async fn set_endpoint_mode(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<SetEndpointModeRequest>,
+) -> Result<Json<EndpointModeResult>, ApiFailure> {
+    let result = state
+        .services
+        .set_endpoint_mode(req.mode)
+        .await
+        .map_err(ApiFailure::from)?;
+    Ok(Json(result))
 }
 
 /// 这条隧道的 SSH 会话状态（会话按隧道共享）。
@@ -1587,6 +1606,35 @@ mod tests {
         let body: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
         assert_eq!(body["trusted"], serde_json::Value::Bool(true));
         assert_eq!(body["last_probed_at"], "2026-11-12T00:00:00Z");
+    }
+
+    #[tokio::test]
+    async fn endpoint_mode_switch_reports_what_it_did() {
+        use tower::ServiceExt;
+
+        let app = test_app();
+        let response = app
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("PUT")
+                    .uri("/api/v1/endpoint-mode")
+                    .header("authorization", "Bearer token")
+                    .header("content-type", "application/json")
+                    .body(axum::body::Body::from(r#"{"mode":"wan"}"#))
+                    .expect("request"),
+            )
+            .await
+            .expect("call");
+        assert_eq!(response.status(), StatusCode::OK);
+
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body");
+        let body: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+        assert_eq!(body["mode"], "wan");
+        // 没有任何连接跑着的空核心：切换就是记下位置，不假装重连了什么。
+        assert_eq!(body["reconnected"], 0);
+        assert_eq!(body["failed"].as_array().map(Vec::len), Some(0));
     }
 
     #[tokio::test]

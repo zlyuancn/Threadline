@@ -8,7 +8,7 @@
 | 批次 | 状态 | 详情 |
 |---|---|---|
 | B7 收口（环境验证 + 安装实装） | 🚧 进行中 | `docs/TESTPLAN.md` |
-| 安卓端 A0–A5（`-L` + 内置浏览器） | 🚧 A0 已完成（2026-11-21 真机通过）；设计文档已修订（2026-11-23）；**A1 进行中（A1.0 已落地）** | `docs/plans/2026-11-19-android-client-design.md`、`docs/plans/2026-11-19-android-client-plan.md` |
+| 安卓端 A0–A5（`-L` + 内置浏览器） | 🚧 A0 已完成（2026-11-21 真机通过）；设计文档已修订（2026-11-23）；**A1 进行中（A1.0 协议 + 桌面侧已落地，A1.1/A1.2 待做）** | `docs/plans/2026-11-19-android-client-design.md`、`docs/plans/2026-11-19-android-client-plan.md` |
 | 服务器管理 P2 · 终端 | 🚧 代码侧完成（2026-11-19），真机待验 | `docs/plans/2026-11-19-server-terminal-design.md`、`docs/plans/2026-11-19-server-terminal-plan.md` |
 
 代码侧 B0–B6 已全部完成（见 `DONE.md`）。剩下的都是**只能在真机上做**的验证。
@@ -49,8 +49,14 @@ C 档（DNS 劫持）留后续。技术栈：Kotlin + Compose + Rust 共享核�
   `endpoints`（`serde(default)` + 空不落盘）。核心：创建/导入时规范化去重、`Some(vec![])` 清空、
   `endpoint_for()` 按网络位置选路、缺入口报「这台服务器没有『外网』入口，请在桌面端补一条」（不静默回退）、
   当前位置是**内存态**（`set_endpoint_mode`，不落盘）。单测：协议 1 项、核心 6 项、前端 1 项。
-- [ ] **A1.0 桌面侧**：服务器表单加「两条入口」（内网 / 外网）+ 全局二态切换与切换后重连；
-  核心侧还需把「当前网络位置」暴露成 HTTP 接口（`PUT /endpoint-mode` 之类），否则 `set_endpoint_mode` 无调用方。
+- [x] **A1.0 桌面侧（2026-11-23 完成）**：核心新增 `PUT /endpoint-mode`（`SetEndpointModeRequest` →
+  `EndpointModeResult`），切位置时只重建**正在连着**的会话（`runner.switch_endpoint`：先暂停在跑的转发 →
+  换会话 → 连上按原清单恢复、连不上留给守护重试并写明原因）；前端侧栏加「内网 ⇄ 外网」二态开关（整行可点、
+  外网紫、比会话开关小一号），位置存 `localStorage`（默认内网），启动 / 核心重启 / 切换时推给核心，
+  侧栏地址跟着当前位置显示；服务器表单加「内网入口」「外网入口」（两条都空＝用主机端口）。
+  单测：core 286（+1 接口）、前端 192（+5 入口折叠）。真机项见 `docs/TESTPLAN.md` E-01…E-07。
+- [ ] **A1.0 真机点检**：按 `docs/TESTPLAN.md` 的 E-01…E-07 跑一遍，重点看「切换时在跑的转发全部恢复」
+  与「只填一条入口时另一边报错不回退」。
 - [ ] A1 骨架：`tl-core` 安卓分流已提前落地一部分（`interface` 在 `cfg(not(android))` 之外的模块已能交叉编译、
   `secret` 给了明确报错的安卓分支）；剩下 Keystore 桥、`atomic.rs` 的 rename 分支、Compose 工程与前台服务、
   以及接 `Services` + `business::tunnel_runner`（keeper）让断线能自动恢复。
@@ -376,10 +382,11 @@ C 档（DNS 劫持）留后续。技术栈：Kotlin + Compose + Rust 共享核�
 - **已真机验证**：真实 sshd 打通并跑通数据面（T-01）；主机密钥确认 → 信任 → 重新启动的完整用户流程。
 - **未做**：断线恢复与 keepalive 失效（T-06/T-09）、UAC 自启实测、零登录会话实测、卸载残留检查、
   本机程序接域名的真机链路。
-- **下一步**：安卓端 **A0 已完成**（2026-11-21 真机通过），**设计文档已修订**（2026-11-23，`697232a`），
-  **A1.0 协议双入口已落地**（2026-11-23）。接着做 **A1.0 桌面侧**：服务器表单的「两条入口」+ 全局二态切换，
-  同时把「当前网络位置」暴露成核心 HTTP 接口（现在 `ServerStore::set_endpoint_mode` 还没有调用方，
-  默认恒为 `Lan`，旧配置行为不变）。之后再按 `docs/plans/2026-11-19-android-client-plan.md` 推 A1.2 门面。
+- **下一步**：安卓端 **A0 已完成**（2026-11-21 真机通过）、**设计文档已修订**（`697232a`）、
+  **A1.0 协议 + 桌面侧已全部落地**（2026-11-23：双入口契约、`PUT /endpoint-mode`、侧栏二态开关、表单两条入口）。
+  接着按 `docs/plans/2026-11-19-android-client-plan.md` 推 **A1.2 门面**（`tl-mobile` 持 `Services`、导出
+  `list_servers` / `start` / `stop` / `set_endpoint_mode`），再进 **A1.1 平台分流补完**（Keystore / atomic / Compose）。
+  真机项先按 `docs/TESTPLAN.md` E-01…E-07 点检桌面侧。
   spike 的裸表单（`SpikeActivity` / `WebSpikeActivity`）只是验证工具，不得当作产品界面依据。
   桌面侧并行先解决"安全软件白名单"（否则面板无法连外部 SSH），其余按「待办」逐条验证。
 - **拍板记录**：

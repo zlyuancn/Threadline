@@ -16,9 +16,10 @@ use std::sync::Arc;
 use anyhow::{anyhow, Result};
 use tl_protocol::{
     AppGroupList, AutostartStatus, CreateCredentialRequest, CreateServerRequest,
-    CreateTunnelRequest, CredentialKind, DeleteAppGroupRequest, PatchServerRequest,
-    PatchTunnelRequest, ProbeDraftRequest, RenameAppGroupRequest, ReorderAppRequest,
-    SetAppGroupsRequest, TunnelStatus, WhoamiResponse,
+    CreateTunnelRequest, CredentialKind, DeleteAppGroupRequest, EndpointKind, EndpointModeResult,
+    EndpointSwitchFailure, PatchServerRequest, PatchTunnelRequest, ProbeDraftRequest,
+    RenameAppGroupRequest, ReorderAppRequest, ServerKind, SetAppGroupsRequest, TunnelStatus,
+    WhoamiResponse,
 };
 use tokio::sync::broadcast;
 
@@ -625,6 +626,56 @@ impl Services {
             }
         }
         Ok(started)
+    }
+
+    /// 切「内网 / 外网」：记下新位置，并把**正在连着**的会话按新入口重建。
+    ///
+    /// 只碰已经连上的会话：没连上的那些本来就在退避重试，守护下一次自然会用新入口；
+    /// 强行拉起只会多一次必然失败的尝试。缺当前位置入口的服务器**不会**留在旧入口上跑
+    /// （那就是静默回退），会被断开并把原因写进它的 `session_error`。
+    pub async fn set_endpoint_mode(
+        self: &Arc<Self>,
+        mode: EndpointKind,
+    ) -> Result<EndpointModeResult> {
+        let previous = self.servers.endpoint_mode();
+        self.servers.set_endpoint_mode(mode);
+        if previous == mode {
+            return Ok(EndpointModeResult {
+                mode,
+                reconnected: 0,
+                failed: Vec::new(),
+            });
+        }
+
+        let mut reconnected = 0;
+        let mut failed = Vec::new();
+        for server in self.servers.list()?.items {
+            if server.kind == ServerKind::Local || !self.runner.session_connected(&server.id) {
+                continue;
+            }
+            match self.runner.switch_endpoint(&server.id).await {
+                Ok(_) => {
+                    self.servers.clear_session_error(&server.id);
+                    reconnected += 1;
+                }
+                Err(e) => {
+                    let reason = e.to_string();
+                    self.servers.set_session_error(&server.id, reason.clone());
+                    failed.push(EndpointSwitchFailure {
+                        server_id: server.id.clone(),
+                        name: server.name.clone(),
+                        reason,
+                    });
+                }
+            }
+        }
+
+        self.notify_changed();
+        Ok(EndpointModeResult {
+            mode,
+            reconnected,
+            failed,
+        })
     }
 
     /// 断开某条隧道的 SSH 会话：挂在上面的所有端口一起关。

@@ -5,10 +5,12 @@
 
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
+import type { EndpointKind } from '../api/types';
 
 const SUMMON_KEY = 'threadline.summon-to-apps';
 const HIDE_ON_LAUNCH_KEY = 'threadline.hide-on-launch';
 const SHOW_ALL_APPS_KEY = 'threadline.show-all-apps';
+const ENDPOINT_KEY = 'threadline.endpoint-mode';
 
 function readBool(key: string, fallback: boolean): boolean {
   try {
@@ -36,6 +38,21 @@ export function readShowAllApps(): boolean {
   return readBool(SHOW_ALL_APPS_KEY, true);
 }
 
+/**
+ * 当前网络位置（内网 / 外网）。
+ *
+ * 它是**客户端偏好**：同一份配置在桌上与手机、在家与在外并不相同，所以存本地、
+ * 不写进核心配置；启动与切换时再告诉核心（核心只在内存里记着）。
+ * 默认内网——家里的机器配内网地址最自然，且旧配置两种位置都能连。
+ */
+export function readEndpointMode(): EndpointKind {
+  try {
+    return localStorage.getItem(ENDPOINT_KEY) === 'wan' ? 'wan' : 'lan';
+  } catch {
+    return 'lan';
+  }
+}
+
 export const useDesktopPrefsStore = defineStore('desktopPrefs', () => {
   /**
    * 每次唤起窗口（热键 / 托盘 / 再次双击启动）是否回到「应用」页。
@@ -60,6 +77,9 @@ export const useDesktopPrefsStore = defineStore('desktopPrefs', () => {
    */
   const showAllApps = ref(readShowAllApps());
 
+  /** 当前网络位置；切换后由调用方通知核心（核心要按新入口重连在跑的隧道）。 */
+  const endpointMode = ref<EndpointKind>(readEndpointMode());
+
   function setSummonToApps(value: boolean): void {
     summonToApps.value = value;
     writeBool(SUMMON_KEY, value);
@@ -75,12 +95,23 @@ export const useDesktopPrefsStore = defineStore('desktopPrefs', () => {
     writeBool(SHOW_ALL_APPS_KEY, value);
   }
 
+  function setEndpointMode(value: EndpointKind): void {
+    endpointMode.value = value;
+    try {
+      localStorage.setItem(ENDPOINT_KEY, value);
+    } catch {
+      // 同上：存不了只在本次会话生效。
+    }
+  }
+
   return {
     summonToApps,
     hideOnLaunch,
     showAllApps,
+    endpointMode,
     setSummonToApps,
     setHideOnLaunch,
     setShowAllApps,
+    setEndpointMode,
   };
 });

@@ -393,6 +393,33 @@ pub struct ServerEnabledResult {
     pub affected_forwards: usize,
 }
 
+/// `PUT /endpoint-mode`：客户端告诉核心「我现在在内网还是外网」。
+///
+/// 位置是**客户端偏好**（不同设备、不同时刻不同），核心只在内存里记着，
+/// 用来给每条服务器挑入口；切过去之后核心会把正在连着的会话按新入口重建。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetEndpointModeRequest {
+    pub mode: EndpointKind,
+}
+
+/// `PUT /endpoint-mode` 的结果：界面要说清「换了几条、哪几条没换过来」。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EndpointModeResult {
+    pub mode: EndpointKind,
+    /// 因切换而断开并按新入口重连成功的隧道数量。
+    pub reconnected: usize,
+    /// 没能换过来的隧道与原因（多为「这台没有该位置的入口」）。
+    #[serde(default)]
+    pub failed: Vec<EndpointSwitchFailure>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EndpointSwitchFailure {
+    pub server_id: String,
+    pub name: String,
+    pub reason: String,
+}
+
 /// 一条隧道的 SSH 会话状态。
 ///
 /// 会话是**按隧道共享**的：一条会话承载挂在上面的所有端口转发。

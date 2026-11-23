@@ -799,5 +799,27 @@ Expected: 全绿；`verify.ps1` 仍是 ASCII-only（Windows PowerShell 5.1 读 A
 4. 同一 `kind` 多条 → 取第一条（`duplicate_endpoints_keep_the_first_and_do_not_block_saving`）；
    另补 `endpoints_are_validated_and_replaceable` 与 `fingerprint_is_per_sshd_not_per_endpoint`。
 
-**刻意留的缺口**：`set_endpoint_mode` 目前**没有调用方**（核心 HTTP 接口与桌面「网络位置」开关在下一步），
-因此默认恒 `Lan`、旧配置行为与今天完全一致；手机端 A1.2 门面再把它导出去。
+**当时留的缺口（同日已补齐，见下节）**：`set_endpoint_mode` 起初没有调用方（核心 HTTP 接口与桌面开关在下一步），
+因此默认恒 `Lan`、旧配置行为与实现前一致；手机端 A1.2 门面再把它导出去。
+
+## Task A1.0 桌面侧执行记录（2026-11-23）
+
+**做了什么**（用户在侧栏「所有转发」右侧标了红框，拍板「网络位置开关放这里」）：
+
+| 层 | 改动 |
+|---|---|
+| `tl-protocol` | `SetEndpointModeRequest { mode }` / `EndpointModeResult { mode, reconnected, failed[] }` / `EndpointSwitchFailure { server_id, name, reason }` |
+| `tl-core` `interface` | `PUT /api/v1/endpoint-mode`（顶层静态段，避开 `/servers/{id}`）；空核心返回 `reconnected: 0`，不假装重连过什么 |
+| `tl-core` `business::tunnel_runner` | `switch_endpoint(server_id)`：先把在跑的转发记进 `paused` 并停监听 → `drop_session` 换掉会话（抽出来的私有方法，`disconnect_session` 同步复用）→ 按新入口 `connect_session`，成功就 `resume_paused_forwards`；失败把清单留在 `paused` 交守护重试，并把原因写到每条转发的 `last_error` |
+| `tl-core` `business` | `Services::set_endpoint_mode`：先记位置；只重建**已连着**的会话（没连上的交给守护自然重试）；缺入口的服务器被断开并把原因写进 `session_error`；`previous == mode` 直接返回 0（幂等） |
+| 前端 | `desktopPrefs` 加 `endpointMode`（`localStorage`，默认 `lan`，含非 store 读取器）；`serversApi.setEndpointMode`；侧栏 `快速呼出` 与导航之间加「内网 ⇄ 外网」二态开关（整行可点、外网紫 #a78bfa、轨道 34×18 比会话开关小一号）；启动 / 核心重启 / 切换三处推给核心，切换后按结果提示「重连 N 条」或逐条报原因；侧栏地址跟着当前位置显示（缺入口时显示「没有外网入口」而不是拿另一条冒充） |
+| 服务器表单 | 「主机」下加「内网入口」「外网入口」（host + port），两条都空＝用主机端口；折叠/回显抽到纯件 `models/endpoints.ts`（`buildEndpoints` / `draftFromEndpoints` / `hasInvalidPort`），带一行说明「只填一条时另一边没有入口，不会退回上面的主机」 |
+
+**验收**：`cargo test`（core 286 / protocol 25）、`clippy -D warnings`、`fmt --check`、`vitest`（192）、
+`vue-tsc + vite build`、`msocheck --selftest`(44) + 架构检查全绿；`src-tauri` 独立 workspace 编译通过。
+
+**新增测试**：`endpoint_mode_switch_reports_what_it_did`（接口级：切到 `wan` 返回 200 + `reconnected: 0`）、
+`models/endpoints.test.ts` 5 项（空 / 单边去空白 / 双边各自端口 / 回显不虚构 / 非法端口）。
+
+**真机项**：`docs/TESTPLAN.md` 第七节 E-01…E-07（重点：切换后「在跑的转发」全部恢复、缺入口不回退、
+位置持久化与核心重启后重新推送）。

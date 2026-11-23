@@ -6,8 +6,8 @@ import { useSelectionStore } from './models/selection';
 import { useHotkeyStore } from './models/hotkey';
 import { formatRate, useTrafficStore } from './models/traffic';
 import { subscribeEvents, type EventStreamHandle } from './api/events';
-import { hostsApi } from './api';
-import type { HostsStatus } from './api/types';
+import { hostsApi, serversApi } from './api';
+import type { HostsStatus, ServerDto } from './api/types';
 import { useTunnelsStore } from './models/tunnels';
 import { useServersStore } from './models/servers';
 import { useUpdateStore } from './models/update';
@@ -146,6 +146,78 @@ async function repairAcl() {
     fixingAcl.value = false;
     await refreshDataDir();
   }
+}
+
+/* ── 网络位置（内网 / 外网） ────────────────────────────────────── */
+
+const endpointBusy = ref(false);
+
+/**
+ * 把当前网络位置告诉核心。
+ *
+ * 位置存在本地（客户端偏好），核心只在内存里记着；切换时核心会断开正在连着的
+ * 隧道并按新入口重连，所以这里必须等结果——「换了几条、哪几条没换过来」要能说出来。
+ */
+async function pushEndpointMode(announce: boolean) {
+  if (endpointBusy.value) {
+    return;
+  }
+  endpointBusy.value = true;
+  const label = prefs.endpointMode === 'wan' ? '外网' : '内网';
+  try {
+    const result = await serversApi.setEndpointMode(prefs.endpointMode);
+    if (result.failed.length) {
+      const first = result.failed[0];
+      ElMessage.warning(
+        result.failed.length === 1
+          ? `「${first.name}」没能换到${label}入口：${first.reason}`
+          : `${result.failed.length} 条隧道没能换到${label}入口，例如「${first.name}」：${first.reason}`,
+      );
+    } else if (announce) {
+      ElMessage.success(
+        result.reconnected > 0 ? `已切到${label}，重连 ${result.reconnected} 条隧道` : `已切到${label}`,
+      );
+    }
+    // 换入口会断会话、停转发：界面上的状态得跟着重拉一遍。
+    if (result.reconnected > 0 || result.failed.length > 0) {
+      await refreshAll();
+    }
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : String(e));
+  } finally {
+    endpointBusy.value = false;
+  }
+}
+
+/**
+ * 侧栏那一行显示的地址：跟着**当前位置**走。
+ *
+ * 否则切到外网后，列表里还挂着内网地址，用户会以为没生效或被静默回退。
+ * 没配入口（老配置）时照旧显示 `host:port`。
+ */
+function hostOf(server: ServerDto): string {
+  if (server.kind === 'local') {
+    return '本机程序 · 无需 SSH';
+  }
+  const endpoints = server.endpoints ?? [];
+  if (endpoints.length === 0) {
+    return `${server.username}@${server.host}`;
+  }
+  const current = endpoints.find((endpoint) => endpoint.kind === prefs.endpointMode);
+  if (current) {
+    return `${server.username}@${current.host}`;
+  }
+  // 只配了另一边入口：如实说"没有"，不拿另一条地址冒充。
+  return `${server.username}@（没有${prefs.endpointMode === 'wan' ? '外网' : '内网'}入口）`;
+}
+
+/** 点整行都切换，不只换那个小圆点（和手机端的口径一致）。 */
+function toggleEndpointMode() {
+  if (endpointBusy.value) {
+    return;
+  }
+  prefs.setEndpointMode(prefs.endpointMode === 'wan' ? 'lan' : 'wan');
+  void pushEndpointMode(true);
 }
 
 /** 侧栏点隧道 = 切回转发页并选中它。 */
@@ -583,6 +655,8 @@ onMounted(async () => {
     stateDriven.value = true;
     if (initial) {
       runtime.markOnline();
+      // 核心刚起来时只会用默认位置（内网）自动连；把本机记住的位置补给它。
+      void pushEndpointMode(false);
     } else {
       runtime.markOffline('核心未运行');
     }
@@ -597,6 +671,8 @@ onMounted(async () => {
       if (alive) {
         runtime.markOnline();
         await refreshAll();
+        // 核心重启后位置又回到默认（内网）：重新告诉它一次，它会按新入口重连。
+        void pushEndpointMode(false);
       } else {
         runtime.markOffline('核心未运行');
         // 核心不在了，表里的"运行中"就是假的，清掉免得误导。
@@ -692,7 +768,7 @@ onUnmounted(() => {
               >
             </span>
             <span class="conn-host mono">
-              {{ server.kind === 'local' ? '本机程序 · 无需 SSH' : `${server.username}@${server.host}` }}
+              {{ hostOf(server) }}
             </span>
             <span v-if="speedOf(server.id)" class="conn-speed">
               <span class="rate-up">↑ {{ speedOf(server.id)?.up }}</span>
@@ -741,6 +817,29 @@ onUnmounted(() => {
         快速呼出
         <kbd v-for="key in hotkey.keys" :key="key">{{ key }}</kbd>
       </div>
+
+      <!--
+        网络位置（内网 / 外网）：全局两态，位置存本地偏好。
+        切换会断开会话并按新入口重连在跑的隧道，所以忙碌时置灰。
+      -->
+      <button
+        class="rail-locate"
+        :class="{ 'is-wan': prefs.endpointMode === 'wan', 'is-busy': endpointBusy }"
+        :disabled="endpointBusy"
+        :title="
+          prefs.endpointMode === 'wan'
+            ? '当前按「外网」入口连接（frp / 端口映射地址），点一下切回内网'
+            : '当前按「内网」入口连接（局域网地址），点一下切到外网'
+        "
+        role="switch"
+        :aria-checked="prefs.endpointMode === 'wan'"
+        aria-label="网络位置"
+        @click="toggleEndpointMode"
+      >
+        <span class="loc-side" :class="{ 'is-on': prefs.endpointMode === 'lan' }">内网</span>
+        <span class="loc-track" aria-hidden="true"><span class="loc-knob" /></span>
+        <span class="loc-side" :class="{ 'is-on': prefs.endpointMode === 'wan' }">外网</span>
+      </button>
 
       <!-- 设置类入口放底部，不再和隧道抢位置 -->
       <!-- 竖排 tab：一行一个入口，不再挤成两个按钮 -->

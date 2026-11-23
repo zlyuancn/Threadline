@@ -867,6 +867,78 @@ body,
   height: 14px;
 }
 
+/* 网络位置（内网 ⇄ 外网）：整行可点，轨道比会话开关小一号、开时用紫，避免两个开关混淆 */
+.rail-locate {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0 4px;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-3);
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition:
+    background 130ms ease,
+    color 130ms ease;
+}
+
+.rail-locate:hover {
+  background: var(--tint);
+  color: var(--text-2);
+}
+
+.rail-locate:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--mint) 55%, transparent);
+  outline-offset: 1px;
+}
+
+.rail-locate.is-busy {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.rail-locate .loc-side {
+  transition: color 130ms ease;
+}
+
+.rail-locate .loc-side.is-on {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.rail-locate .loc-track {
+  position: relative;
+  width: 34px;
+  height: 18px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text-3) 26%, transparent);
+  transition: background 160ms ease;
+}
+
+.rail-locate .loc-knob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+  transition: transform 160ms ease;
+}
+
+.rail-locate.is-wan .loc-track {
+  background: #a78bfa;
+}
+
+.rail-locate.is-wan .loc-knob {
+  transform: translateX(16px);
+}
+
 kbd {
   min-width: 22px;
   padding: 2px 5px;

@@ -51,6 +51,20 @@ export interface ServerEnabledResult {
   affected_forwards: number;
 }
 
+/** `PUT /endpoint-mode` 的结果：界面要说清「换了几条、哪几条没换过来」。 */
+export interface EndpointModeResult {
+  mode: EndpointKind;
+  /** 因切换而断开并按新入口重连成功的隧道数。 */
+  reconnected: number;
+  failed: EndpointSwitchFailure[];
+}
+
+export interface EndpointSwitchFailure {
+  server_id: string;
+  name: string;
+  reason: string;
+}
+
 /** 一条入口属于哪种网络位置；判定只认它，界面文案由前端映射。 */
 export type EndpointKind = 'lan' | 'wan';
 

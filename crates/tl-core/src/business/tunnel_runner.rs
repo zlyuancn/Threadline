@@ -275,11 +275,6 @@ impl TunnelRunner {
         }
         // 显式断开会显式停转发：这不是"掉线"，重连后不该被自动拉起来。
         self.paused.lock().expect("paused lock").remove(server_id);
-        let session = self
-            .sessions
-            .lock()
-            .expect("sessions lock")
-            .remove(server_id);
 
         let forwards: Vec<String> = self
             .tunnels
@@ -302,16 +297,77 @@ impl TunnelRunner {
                 .set_last_error(id, "隧道已断开：这条转发随之停止");
         }
 
+        self.drop_session(server_id, "user closed tunnel").await;
+        Ok(forwards.len())
+    }
+
+    /// 换网络位置（内网 ⇄ 外网）后按新入口重建会话。
+    ///
+    /// 与「掉线重连」共用同一套暂停 / 恢复语义：先在跑的转发记进 `paused` 并停掉监听，
+    /// 再换掉会话，连上后把它们原样拉回来（不看 `auto_start`——它们本来就在跑）。
+    /// 连不上时清单**留在 `paused` 里**，交给守护用新入口继续重试；同时把原因写到
+    /// 每条转发上，不让它们挂着"重连后自动恢复"骗人。
+    ///
+    /// 返回切换前正在跑的转发数量。
+    pub async fn switch_endpoint(self: &Arc<Self>, server_id: &str) -> Result<usize> {
+        if is_local(server_id) {
+            return Ok(0);
+        }
+
+        self.pause_forwards_for(server_id).await;
+        let paused = self
+            .paused
+            .lock()
+            .expect("paused lock")
+            .remove(server_id)
+            .unwrap_or_default();
+        let moved = paused.len();
+
+        self.drop_session(server_id, "switching endpoint").await;
+
+        match self.connect_session(server_id).await {
+            Ok(()) => {
+                if !paused.is_empty() {
+                    let mut map = self.paused.lock().expect("paused lock");
+                    let list = map.entry(server_id.to_string()).or_default();
+                    list.extend(paused);
+                    list.sort();
+                    list.dedup();
+                }
+                self.resume_paused_forwards(server_id).await;
+                Ok(moved)
+            }
+            Err(e) => {
+                if !paused.is_empty() {
+                    self.paused
+                        .lock()
+                        .expect("paused lock")
+                        .insert(server_id.to_string(), paused.clone());
+                    for id in &paused {
+                        self.tunnels
+                            .set_last_error(id, format!("切换入口后连不上：{e}"));
+                    }
+                }
+                Err(e)
+            }
+        }
+    }
+
+    /// 只断开 SSH 会话本身，**不动转发状态**：调用方自己决定是暂停还是照旧。
+    async fn drop_session(&self, server_id: &str, reason: &str) {
+        let session = self
+            .sessions
+            .lock()
+            .expect("sessions lock")
+            .remove(server_id);
         if let Some(session) = session {
             let _ = session.cancel.send(true);
             // 主动送 disconnect，别等最后一个 Arc 被丢弃时才断。
             let _ = session
                 .handle
-                .disconnect(russh::Disconnect::ByApplication, "user closed tunnel", "en")
+                .disconnect(russh::Disconnect::ByApplication, reason, "en")
                 .await;
         }
-
-        Ok(forwards.len())
     }
 
     /// 停止全部（`/shutdown` 与进程退出时调用）。
