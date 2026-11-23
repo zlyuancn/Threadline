@@ -5,6 +5,10 @@
 
 **目标**：Android 上跑一条到家里 sshd 的 `-L` 转发，用内置 WebView 打开家里面板，本地端口同时供第三方 App 使用。
 
+**手机端只消费**：服务器 / 隧道 / 服务全部通过导入通道从桌面进来，App 里**没有任何编辑动作**
+（没有新建服务器、没有编辑转发、没有填密码）。这条决定了 A2 比初版计划小得多——
+「新建 / 编辑 + 主机密钥确认」整条已在 2026-11-23 设计修订中删除。
+
 **架构**：Kotlin + Compose 做壳与 UI，Rust 共享核心（`tl-protocol` + `tl-core` 的 models / business / engine）编成 `.so`，
 经 UniFFI 暴露给 Kotlin；不跑 HTTP 控制面，状态由核心独占，UI 只是投影。**同仓**：`android/` + `crates/tl-mobile`。
 
@@ -22,6 +26,8 @@
    `business/hosts_sync.rs`、`business/gateway.rs`。用 `#[cfg(not(target_os = "android"))]` 表达，不写跨平台桩函数。
 5. **B 档语义**：转发监听 `127.0.0.x` 对整机所有 App 可见，这是设计选择，不要"顺手收紧"成 App 私有。
 6. **提交信息**：conventional commits，英文，例：`feat(android): run a -L forward from the app`。
+7. **只消费**：界面不得出现"添加 / 编辑 / 输入密码"的入口。发现缺少信息时，正确做法是提示
+   「请在桌面端补上并重新分享」，不是就地加一个表单。
 
 ---
 
@@ -249,6 +255,43 @@ Expected: 两个 WebView 登录态互不影响（cookie 按 host 隔离）；`We
 
 ## 阶段 A1：骨架（核心进 APK）
 
+### Task A1.0：协议加「双入口」契约
+
+**Files:**
+- Modify: `crates/tl-protocol/src/lib.rs`
+- Modify: `crates/tl-core/src/models/server/`（持久化与默认值）
+- Test: 迁移测试（旧配置没有 `endpoints` 字段时必须能读）
+
+**Step 1**：加两个类型，判断只认 `kind`，**不设任何字符串 label**：
+
+```rust
+pub enum EndpointKind { Lan, Wan }        // serde: snake_case
+
+pub struct ServerEndpoint {
+    pub kind: EndpointKind,
+    pub host: String,
+    pub port: u16,
+}
+
+pub struct ServerDto {
+    // ……原有字段不变
+    #[serde(default)]
+    pub endpoints: Vec<ServerEndpoint>,
+}
+```
+
+**Step 2**：三条语义必须写进测试
+
+- `endpoints` 为空 → 唯一入口 = `host:port`，**lan / wan 两种模式都用它**（旧配置零迁移、任何模式都能连）
+- `endpoints` 非空 → 按 `kind` 精确匹配；`host`/`port` 不再参与连接，只作展示兜底
+- 同一 `kind` 出现多条 → 取第一条，其余忽略并记启动警告（不阻断）
+
+**Step 3**：指纹不属于入口——两条入口必须得到同一指纹，不同则 `FingerprintMismatch`，**不静默接受**。
+
+**Step 4**：验收——现有桌面配置（无 `endpoints`）读出来、连得上、行为与今天一致。
+
+**Step 5：Commit** — `feat(protocol): dual endpoints per server`
+
 ### Task A1.1：`tl-core` 平台分流
 
 **Files:**
@@ -305,7 +348,10 @@ static CORE: OnceLock<Arc<CoreHandle>> = OnceLock::new();
 
 `CoreHandle` 内部：`tokio::runtime::Runtime` + `Arc<Services>` + `data_dir`。导出：
 `init(data_dir: String)`、`list_servers() -> Vec<ServerDto>`、`list_tunnels() -> Vec<TunnelView>`、
-`start_tunnel(id)`、`stop_tunnel(id)`、`create_server(req)`、`patch_tunnel(id, req)`、`subscribe(cb)`。
+`start_tunnel(id)`、`stop_tunnel(id)`、`import_bundle(bytes, passphrase)`、`subscribe(cb)`。
+
+**门面不导出任何 `create_*` / `patch_*`**：手机端只消费，配置只能从导入通道进来。
+漏出一个创建接口，UI 迟早会调，而 msocheck 查不出「调用时机是否合理」。
 
 **Step 2：测试只测映射，不测规则**
 
@@ -349,63 +395,213 @@ fn replace(src: &Path, dst: &Path) -> std::io::Result<()> {
 
 **Step 4：Commit** — `feat(core): keystore-backed secrets and rename-based atomic writes`
 
-### Task A1.4：Compose 工程与前台服务空壳
+### Task A1.4：Compose 骨架（3 个 tab，假数据）
 
 **Files:**
 - Create: `android/app/src/main/java/cn/zly/threadline/TlApp.kt`
 - Create: `android/app/src/main/java/cn/zly/threadline/CoreService.kt`
 - Create: `android/app/src/main/java/cn/zly/threadline/ui/AppScaffold.kt`
+- Create: `.../ui/apps/AppsScreen.kt`、`ui/tunnels/TunnelsScreen.kt`、`ui/settings/SettingsScreen.kt`
 
-**Step 1**：`CoreService`（`startForeground` + 常驻通知「Threadline · N 条转发运行中」）里 `init(data_dir)`；
-UI 用 `StateFlow` 投影核心状态。**UI 不读文件、不建 SSH 会话。**
+**Step 1**：`CoreService`（`startForeground` + 常驻通知）里 `init(data_dir)`；UI 用 `StateFlow` 投影核心状态。
+**UI 不读文件、不建 SSH 会话。**
 
-**Step 2**：`adb shell am force-stop` 后从通知栏回来，状态与配置一致。
+**Step 2**：三个 tab 先接**假数据**（与 `tmp/proto/android-ui.html` 同构：应用磁贴 / 隧道会话卡 / 设置），
+先把布局与信息层次钉死；真实数据要等 A1.5 的导入通道进来。
 
-**Step 3：Commit** — `feat(android): foreground service owns the core`
+**Step 3**：验收——装机后能切 3 个 tab，应用页是磁贴网格，无 ANR，旋转不丢 tab。
+
+**Step 4：Commit** — `feat(android): three-tab shell with fake data`
+
+### Task A1.5：导入通道（两条路 + 凭据解密）
+
+**这是本阶段最大的一块**：手机端「只消费」全靠它，界面里所有数据都从这条通道进来。
+
+**Files:**
+- Create: `crates/tl-mobile/src/import.rs`（解密 / 校验 / 合并，纯逻辑可单测）
+- Create: `android/.../ui/import/ScanScreen.kt`、`FileImportScreen.kt`
+- Modify: `crates/tl-protocol/src/lib.rs`（`ImportBundle` 与 `credentials[]`）
+
+**Step 1：载荷与解密（先写 Rust，宿主上跑单测）**
+
+```
+明文 = gzip(JSON: ProfileDocument + credentials[])
+载荷 = 版本(1B) ‖ salt(16B) ‖ nonce(12B) ‖ AES-256-GCM 密文+tag
+key  = Argon2id(口令, salt, m=64MiB, t=3)
+```
+
+单测三条必须过：正确口令解得开；**错误口令返回 `WrongPassphrase` 而不是 panic**；
+**改一个字节必须 `AuthFailed`**（GCM 认证标签生效）。
+
+**Step 2：局域网二维码**
+
+- 扫码（CameraX + ML Kit）→ 得到 `http://<ip>:<port>/s/<token>`
+- **校验 host 必须是私有网段**（`10./172.16–31./192.168.`），否则拒绝——防扫到公网地址把包发出去
+- `GET` 下载：超时 5 秒、体积上限 4 MB、只接受 `application/octet-stream`
+
+**Step 3：文件导入**
+
+- `ACTION_OPEN_DOCUMENT` 选 `.tlmobile`，先校验 magic `TLMB`，再走 Step 1 同一套解密
+- 文件头版本号不认识 → 明确提示"这个文件来自更新的版本"，不说"文件损坏"
+
+**Step 4：合并落盘（作用域替换，见设计文档）**
+
+- 包里出现的 `server_id` → 该服务器与其服务列表**整体替换**
+- 包里没出现的 → 本地保留
+- 凭据用 Keystore 重新加密后落盘；同 id 覆盖时先删旧凭据
+
+**Step 5：验收**
+
+- 桌面出地址码 → 手机扫 → 再扫口令码（自动填入）→ 3 秒内应用页出现磁贴
+- 错口令：停在扫码页给"口令不对"，**不留半完成状态**
+- 同一份包导入两次：第二次提示"已更新"，服务不重复
+- 断网时扫通道①的码：明确说"连不上这台电脑，确认在同一 WiFi"，而不是转圈
+
+**Step 6：口令获取（两条通道共用）**
+
+- **扫口令码**：复用 Step 2 的扫码器，识别到 32 个 base32 字符即当作口令
+- **粘贴**：一个输入框，接受带不带连字符的 32 字符
+- **口令先存内存**：扫到口令时文件可能还没到，反之亦然——两者任一到齐即触发解密
+  （对应设计文档「顺序可以反」）
+
+**Step 7：预览确认（不能省）**
+
+解密成功不立刻写盘，先算差异并展示「新增 N 台 / 覆盖 M 台（列名字）/ 保留 K 台」+
+「⚠ 覆盖不可撤销」+「将被断开重连的会话」，用户确认后才落盘。
+
+**Step 8：Commit** — `feat(android): import configuration over lan or file`
+
+### Task A1.6：桌面端「配置迁移」（4 个动作）
+
+**这是手机侧 A1.5 的对面**——没有这一项，A1.5 的扫码验收无从联调。
+
+**Files:**
+- Modify: `src/views/SettingsView.vue`（拆出独立面板「配置迁移」）
+- Create: `src/components/MigrationPanel.vue`（4 个动作）
+- Create: `src/components/ShareLanDialog.vue`（地址码 / 口令码 / 状态机）
+- Create: `src/components/ExportMobileDialog.vue`（导出 + 点击才显示口令）
+- Create: `src/components/ImportPreviewDialog.vue`（新增 / 覆盖 / 保留 + 确认）
+- Modify: `crates/tl-core/src/business/profile.rs`（`export_mobile_bundle`）
+- Create: `crates/tl-core/src/business/share_lan.rs`（临时 HTTP 服务）
+
+**Step 1：出包（Rust，凭据不出核心）**
+
+`export_mobile_bundle(server_ids, forward_ids, include_credentials) -> (bytes, passphrase)`：
+读凭据明文 → gzip → Argon2id(`m=64MiB, t=3`，**固定参数**) → AES-256-GCM → `TLMB` 头。
+**凭据明文不返回前端**，前端只拿 `(bytes, passphrase)`；口令由核心随机生成 32 字符 base32。
+
+**Step 2：4 个动作的面板**
+
+按设计文档「配置迁移」节：从文件导入 / 从局域网地址导入 / 导出配置到文件 / 分享配置到局域网。
+「包含登录凭据」对第 3、4 项都生效；**无论是否含凭据都加密**。
+
+**Step 3：分享到局域网（临时服务）**
+
+绑局域网 IP + 随机端口；`id` 16 字节随机（32 hex）；`GET /s/<id>` 返回密文，**取走一次即失效**；
+返回成功后 emit 一次事件（`share:scanned`）→ 前端从地址态切口令态（60 秒）；
+关闭对话框立即停止监听；5 分钟无操作自动关窗。
+
+**Step 4：口令展示（两处时机不同）**
+
+- 第 3 项：**文件保存成功后**才出现「显示口令」按钮，**点击才展开**二维码 + 文本 + 复制；
+  未点击就关窗要拦一次（提示该文件将无法打开）
+- 第 4 项：地址 + 二维码 + 复制地址同时给；被访问后切口令码 + 文本 + 复制；
+  可**提前**「重新生成」，每次地址都不同，旧地址立刻 404
+
+**Step 5：导入（第 1、2 项）**
+
+选文件 / 粘地址 → 取包 → **粘贴口令（不扫码、不相册）** → 解密 → **预览差异** → 确认 →
+按作用域替换合并；被覆盖且正在运行的会话提示「将断开并重连」。
+
+**Step 6：验收**
+
+- 桌面分享 → 手机 A1.5 扫码导入成功（联调打通）
+- 同网电脑 B 粘贴地址 → 触发 A 切口令态 → 粘贴口令 → 预览 → 导入成功
+- 桌面导出文件 → 手机走文件导入成功（**与网络无关**）
+- 关闭分享对话框后端口立即释放（无常驻监听）
+
+**Step 7：Commit** — `feat(desktop): configuration migration with lan share and encrypted export`
 
 ---
 
-## 阶段 A2：转发管理
+## 阶段 A2：只读界面（应用磁贴 / 隧道 / 网络位置）
 
-### Task A2.1：列表与只读投影
+> **手机端只消费**：没有「新建服务器」、没有「编辑转发」、没有「填密码」的界面。
+> 这条砍掉了初版计划里的「新建 / 编辑 + 主机密钥确认」（**该编号已废弃、不再复用**）——凭据随导入包进来，
+> 指纹也随包带过来。
 
-**Files:** `android/app/src/main/java/cn/zly/threadline/ui/servers/*`、`ui/forwards/*`
-**Step 1**：服务器列表（含指纹状态、`needs_credential`）、转发列表（状态徽标、入口地址、`last_error`）。
-**Step 2**：与桌面同一份 `TunnelView` 字段，**不自造文案**（状态词由核心给）。
-**Step 3：Commit** — `feat(android): list servers and forwards`
+### Task A2.1：应用磁贴
 
-### Task A2.2：新建 / 编辑 + 主机密钥确认
+**Files:** `ui/apps/AppsScreen.kt`、`ui/apps/Tile.kt`
 
-**Files:** `ui/servers/EditServerScreen.kt`、`ui/servers/HostKeySheet.kt`
-**Step 1**：表单字段与桌面一致（主机 / 端口 / 用户名 / 密码或私钥 / keepalive）。
-**Step 2**：首次连接弹指纹，**必须与 `ssh` 命令行显示的一致才允许信任**；指纹不匹配时不提供"仍然继续"。
-**Step 3**：测试连接复用 `probe_draft`。
-**Step 4：Commit** — `feat(android): create servers with host key confirmation`
+**Step 1**：磁贴 = `in_app = 开` 的服务，排序按 `app_order`；副标题显示**远端目标** `host:port`
+（不显示 `127.0.0.x`——那是实现细节）。
+**Step 2**：点磁贴 → 该服务所在会话未连则先连（磁贴转「连接中」）→ 就绪后进浏览器；失败就地显示原因。
+**Step 3**：长按 → 底部菜单「打开 / 复制本地地址」（只有这两项）。
+**Step 4**：缺当前网络位置入口 → 磁贴置灰 + 红点，点击给一句解释（不静默失败）。
+**Step 5**：空状态 = 「扫桌面二维码导入」大按钮。
+**Step 6：Commit** — `feat(android): app tiles that bring their tunnel up`
 
-### Task A2.3：启停与状态订阅
+### Task A2.2：隧道页
 
-**Step 1**：`start_tunnel` / `stop_tunnel` / `set_server_enabled` 全走门面。
-**Step 2**：订阅回调 → `Flow` → Compose 重组；断线由核心 `keeper` 自动重退避，UI 只显示状态。
-**Step 3**：真机验证：飞行模式 30 秒 → `backoff` → `running`，恢复的是掉线前在跑的那批。
-**Step 4：Commit** — `feat(android): toggle forwards and follow core state`
+**Files:** `ui/tunnels/TunnelsScreen.kt`
+
+**Step 1**：按服务器分组（1:1），卡头 = 名称 + `user@host:port`（**当前模式对应的入口**）+ 指纹摘要 + 状态徽标 + **会话级开关**。
+**Step 2**：卡内列服务：状态点 + 名称 + `host:port`，**只读**（没有服务级开关）。
+**Step 3**：开关走门面 `start_tunnel` / `stop_tunnel`；断线由核心 `keeper` 自动重退避，UI 只显示状态。
+**Step 4**：右上角常驻「导入 / 同步」图标（点开二选一：扫二维码 / 从文件导入）。
+**Step 5**：卡头长按（或卡内「…」）提供「解除导入」：二次确认，连带删除该服务器的会话、服务与本地凭据
+（同步语义里不删整台服务器，只能从这里删）。
+**Step 6**：真机验证：飞行模式 30 秒 → `backoff` → `running`，恢复的是掉线前在跑的那批。
+**Step 7：Commit** — `feat(android): session-level tunnel switches`
+
+### Task A2.3：网络位置开关（内网 / 外网）
+
+**Files:** `ui/common/NetworkModeSwitch.kt`
+
+**Step 1**：`内网 [ ○ ] 外网` 开关，应用页标题栏与隧道页各一个，同一状态、两处同步
+（比会话开关小一号、紫色，避免混淆）。
+**Step 2**：切换 → 断开所有在跑的会话 → 按新 `EndpointKind` 重连 → 写客户端 prefs。
+**Step 3**：某台缺该入口 → 不可用 + 提示，**不静默回退**（用户以为连上了、实际走另一条路径是最坏的）。
+**Step 4：补偿（去掉 Auto 的代价）**：连接超时的提示里带**「切到外网 / 切到内网」按钮**，
+不让用户自己去标题栏找开关。
+**Step 5**：验收——外网模式下列表的「公司跳板」（只配了 wan）可用、切到内网变灰并提示原因。
+**Step 6：Commit** — `feat(android): global lan/wan switch with dual endpoints`
 
 ---
 
 ## 阶段 A3：内置浏览器
 
-### Task A3.1：WebView 宿主
+### Task A3.1：WebView 宿主（单页单实例）
 
 **Files:** `ui/browser/BrowserScreen.kt`、`ui/browser/BrowserHost.kt`
-**Step 1**：一条转发一个 WebView 实例（切走时 `pauseTimers`，别在后台渲染）。
-**Step 2**：禁用 `shouldInterceptRequest`；开启 `javaScriptEnabled`、`domStorageEnabled`、`mediaPlaybackRequiresUserGesture=false`（noVNC 需要）。
-**Step 3**：返回键先 `goBack()`，到底再退出页面。
-**Step 4：Commit** — `feat(android): open forwards in a built-in browser`
 
-### Task A3.2：回环别名开关
+**Step 1**：**只保留一个 WebView**，切换服务直接 `loadUrl` 新地址（不做多标签、不保留页面状态）。
+离开页面时 `pauseTimers`，别在后台渲染。
+**Step 2**：禁用 `shouldInterceptRequest`（拦不住 WebSocket）；开启 `javaScriptEnabled`、`domStorageEnabled`、
+`mediaPlaybackRequiresUserGesture=false`（noVNC 需要）、`mixedContentMode` 保持默认。
+**Step 3**：返回键先 `goBack()`，已在首页则关闭浏览器回应用页。
+**Step 4**：地址栏只读（点了提示"本地入口地址，不可编辑"），右侧刷新按钮重载当前地址。
+**Step 5：Commit** — `feat(android): single-webview browser for app services`
 
-**Step 1**：新建转发时「独立浏览器会话」开关 → `local_host = 127.0.0.x`（复用 `domain_host_for` 的池子；池空时提示，不静默回落到 `.1`）。
-**Step 2**：删除转发时地址回收（与桌面同一套规则）。
-**Step 3：Commit** — `feat(android): give each forward its own loopback address`
+### Task A3.2：回环地址自动分配
+
+**Step 1**：`in_app = 开` 的服务**导入时**就分配一个独立 `127.0.0.x`（复用 `domain_host_for` 的池子）。
+池空 → 明确报错，**不静默回落到 `.1`**（回落就等于两个面板共享 cookie，登录态会互相顶掉）。
+**Step 2**：`in_app = 关` 的服务仍监听 `127.0.0.1:<port>`，端口唯一性规则与桌面一致。
+
+**Step 3：明文白名单必须跟着分配池走**
+
+`network_security_config` **不支持 CIDR**，只能逐条写 IP。所以分配池上限是多少，白名单就要列多少条
+（`127.0.0.1`–`127.0.0.254`）。漏列的表现是**白屏且无报错**，极难排查。
+
+- 若逐条枚举太丑：改为运行时用 `WebView.getSettings().setMixedContentMode` + 在 `shouldInterceptRequest` 之外
+  的路径放行（**不要**因此引入请求代理，那会拦不住 WebSocket）
+- 验收：把服务分配到 `.2` / `.3` / `.9` 各打开一次，都不出现白屏
+
+**Step 4**：验收——两个面板分别用 `127.0.0.2` / `127.0.0.3` 打开，各自登录后回到对方页面，
+**登录态互不影响**（这是本设计的核心价值，必须真机验证）。
+**Step 5：Commit** — `feat(android): assign a loopback alias per app service`
 
 ---
 
@@ -448,7 +644,7 @@ Expected: 全绿；`verify.ps1` 仍是 ASCII-only（Windows PowerShell 5.1 读 A
 
 ### Task A5.3：文档收口
 
-- `docs/TESTPLAN.md`：按设计文档「验收」7 条逐条落成可判定项。
+- `docs/TESTPLAN.md`：按本计划「验收」12 条 + 设计文档「验收」7 条逐条落成可判定项。
 - `AGENTS.md`：两进程说明补一句「安卓端不跑 HTTP 控制面，核心以库形式进程内运行（CAW 偏离，见设计文档）」。
 - `docs/TODO.md`：A0–A5 完成项整条搬进 `DONE.md`。
 - **Commit** — `docs(android): record the client's acceptance and caw deviation`
@@ -457,13 +653,30 @@ Expected: 全绿；`verify.ps1` 仍是 ASCII-only（Windows PowerShell 5.1 读 A
 
 ## 验收（与设计文档一致，不另立标准）
 
-1. 经公网端口连上家里 sshd，`127.0.0.1:8123` 转发可用（浏览器可开）。
-2. 断网 30 秒恢复后自动回到 `running`，恢复的是掉线前在跑的那批。
-3. 首次连接核对指纹；指纹变更拒绝，提示口径与桌面一致。
-4. 两条面板分别用 `127.0.0.2` / `127.0.0.3` 打开，登录态互不影响。
-5. 第三方 App 与系统 Chrome 能连 `127.0.0.x:port`（B 档语义）。
-6. 息屏 30 分钟隧道仍在；杀进程后从通知回来状态一致。
-7. `scripts/verify.ps1` 全绿（含 R1–R7、NDK 交叉编译、Gradle 单测）。
+**导入**
+
+1. 同网：桌面出地址码 → 手机扫 → 再扫口令码（自动填入）→ 3 秒内出现磁贴。
+2. 外网：桌面导出 `.tlmobile` → 微信传手机 → 扫口令码 → 导入成功，磁贴与服务齐全。
+3. 错口令：停在原页面并提示「口令不对」，**不留半完成状态**；同一份包导入两次提示「已更新」，服务不重复。
+
+**连接**
+
+4. 经公网（外网模式）连上家里 sshd，磁贴点开即进内置浏览器并加载出页面。
+5. 断网 30 秒恢复后自动回到 `running`，恢复的是掉线前在跑的那批。
+6. 服务器返回的指纹与**导入包里记录的**不一致 → 拒绝连接并提示（手机端不做 TOFU 确认，
+   包里的指纹就是信任锚——它在桌面端核对过）。
+7. 内网 ⇄ 外网开关：切换后所有会话断开并按新入口重连；缺该入口的服务器置灰并说明原因，**不静默回退**。
+
+**浏览与共存**
+
+8. 两条服务分别用 `127.0.0.2` / `127.0.0.3` 打开，各自登录后回到对方页面，**登录态互不影响**。
+9. 第三方 App 与系统 Chrome 能连 `127.0.0.x:port`（B 档语义，有意为之）。
+10. 息屏 30 分钟隧道仍在；杀进程后从通知回来状态一致。
+
+**工程**
+
+11. `scripts/verify.ps1` 全绿（含 R1–R7、NDK 交叉编译、Gradle 单测）。
+12. **release 包不含** `TlAccessibilityService` / `ControlServer`（A5 门禁，debug-only）。
 
 ## 风险与退路
 
