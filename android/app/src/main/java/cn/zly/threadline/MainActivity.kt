@@ -1,0 +1,64 @@
+package cn.zly.threadline
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import cn.zly.threadline.core.CoreRepository
+import cn.zly.threadline.core.CoreService
+import cn.zly.threadline.ui.AppScaffold
+import cn.zly.threadline.ui.theme.TlTheme
+
+/**
+ * 产品入口：只做三件事——拉起核心前台服务、订阅核心状态、把状态交给三 tab 壳子。
+ *
+ * 界面不读文件、不建 SSH 会话；所有动作都转成 `CoreRepository` 的调用。
+ */
+class MainActivity : ComponentActivity() {
+
+    /** 前台服务的常驻通知需要它；拒绝了服务照跑，只是通知栏看不到。 */
+    private val notificationPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // Android 14 对 dataSync 类型的前台服务有启动时机要求：由可见的 Activity 拉起。
+        CoreService.start(this)
+        askNotificationPermission()
+
+        setContent {
+            TlTheme {
+                val snapshot by CoreRepository.state.collectAsState()
+                AppScaffold(
+                    snapshot = snapshot,
+                    onSwitchMode = CoreRepository::switchEndpoint,
+                    onToggleServer = CoreRepository::toggleServer,
+                    onToggleTunnel = { tunnel, running ->
+                        CoreRepository.setTunnelRunning(tunnel.id, running)
+                    },
+                    onOpenImport = {
+                        toast("导入通道在 A1.5：扫码（同一 WiFi）或 .tlmobile 文件")
+                    },
+                    onOpenApp = { toast("内置浏览器在 A3：点磁贴自动连隧道再进 WebView") },
+                    onRefresh = CoreRepository::refresh,
+                )
+            }
+        }
+    }
+
+    private fun askNotificationPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
+        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    private fun toast(message: String) {
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    }
+}

@@ -1,6 +1,7 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
+    alias(libs.plugins.kotlin.compose)
 }
 
 android {
@@ -12,7 +13,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 1
-        versionName = "0.0.1-spike"
+        versionName = "0.1.0"
 
         ndk {
             // 首发只发 arm64-v8a（设计「风险」节：四个 ABI 的 .so 会让 APK 太大）。
@@ -24,6 +25,12 @@ android {
         release {
             isMinifyEnabled = false
         }
+    }
+
+    buildFeatures {
+        compose = true
+        // 演示数据只在 debug 里注入（见 ui/DemoData.kt），release 必须拿到空数据。
+        buildConfig = true
     }
 
     compileOptions {
@@ -44,4 +51,11 @@ android {
 dependencies {
     // UniFFI 的 Kotlin 绑定底层走 JNA：必须是 aar 变体，否则缺 libjnidispatch.so 直接 UnsatisfiedLinkError。
     implementation(libs.jna) { artifact { type = "aar" } }
+
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.activity.compose)
+    implementation(platform(libs.compose.bom))
+    implementation(libs.compose.ui)
+    implementation(libs.compose.ui.tooling.preview)
+    implementation(libs.compose.material3)
 }

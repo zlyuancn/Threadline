@@ -2,6 +2,26 @@
 
 > 只增不改。收口时从 `TODO.md` 整条搬入，带完成日期、门禁结果与详情指针。
 
+## 2026-11-23 安卓端 A1.4：Compose 三 tab 骨架
+
+- **结果**：安卓端第一个产品界面落地——`MainActivity` → `AppScaffold` 三个 tab（应用 / 隧道 / 设置）。
+  应用页是 2 列磁贴网格（首字图标 + 名称 + `host:port` + 状态点，只列 `inApp` 的服务）；
+  隧道页按服务器分卡，卡头总开关对组内服务逐条启停、组内每行有自己的开关与错误行；
+  设置页给网络位置二选一、导入入口、核心数据目录与版本。页头「内网 ⇄ 外网」开关与桌面同语义
+  （外网紫、比会话开关小一号、切换即写入本地偏好）。
+- **装配顺序**：`TlApp`（Application）`installKeystore(KeystoreCipherImpl())` →
+  `CoreService`（前台服务，`dataSync` 类型 + 低优先级常驻通知）`init(filesDir/core)` + `subscribe` →
+  `CoreRepository` 把核心状态投影成 `StateFlow`（`changed()` 只触发整体重拉）。UI 不读文件、不建 SSH 会话。
+- **依赖**：Compose BOM 2024.10.01 + activity-compose 1.9.3 + material3，版本全部钉在
+  `android/gradle/libs.versions.toml`；打开 `buildFeatures.compose/buildConfig`；
+  `MainActivity` 成为 launcher，`SpikeActivity` / `WebSpikeActivity` 保留但不再导出。
+- **演示数据**：debug 包且核心一条配置都没有时注入 `DemoData`（副标题标「演示数据」），
+  release 不会出现；A1.5 的导入通道进来后自动让位。
+- **门禁**：`gradlew :app:assembleDebug` BUILD SUCCESSFUL、无 warning，APK 17,664,753 字节（16.8 MiB）。
+  Rust 与前端零改动，未跑 `verify.ps1`（Gradle 尚未纳入门禁，A5.2）。
+- **未做**：真机点检（本机无设备在线），条目见 `TESTPLAN.md` 第九节；磁贴点击与「导入」当前只给提示
+  （内置浏览器 A3、导入通道 A1.5）；卡片总开关是服务级映射，会话级要等 A2 的 keeper。
+
 ## 2026-11-20 发布 v0.4.2
 
 - **版本**：`0.4.2`，提交 `5ae49f2`，tag `v0.4.2` 已推送；`main` 从 `b39b0d8` 前进到 `5ae49f2`。
