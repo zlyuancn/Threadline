@@ -854,3 +854,33 @@ Expected: 全绿；`verify.ps1` 仍是 ASCII-only（Windows PowerShell 5.1 读 A
 5. 体积：A0 只有数据面（6.33 MB `.so` / 7.43 MB APK）；接上 `Services` 后 8.01 MB / 15.47 MB。
    摘掉 `interface` 只省 0.24 MB——大头是 `tl-core` 的 models/business 与 JNA。**A5 需要单独做体积收口**
    （strip / `opt-level = "z"` / 只发 arm64 / 视情况裁 axum 之外的未用依赖）。
+
+## Task A1.3 执行记录（2026-11-23）
+
+**做了什么**（凭据加密在安卓上真正可用；`atomic.rs` 的 unix `rename` 分支此前已在）：
+
+| 层 | 改动 |
+|---|---|
+| `tl-core` `foundation/secret.rs` | 平台无关的 `KeystoreBridge { seal, open }` 契约（放这里而不是安卓专属，是为了让门面适配器在宿主上也能编译与单测）；安卓 `imp` 持 `OnceLock<Box<dyn KeystoreBridge>>`，`install` / `installed`，**没有桥就 `Err`，绝不落明文**；`keystore_installed()` 桌面恒 `true` |
+| `tl-mobile` `api.rs` | `#[uniffi::export(callback_interface)] trait KeystoreCipher { seal, open }`（返回 `Result<_, MobileError>`） |
+| `tl-mobile` `core.rs` | `CipherBridge` 适配器（`cfg(any(android, test))`，纯转发 + 错误原文映射）；`installKeystore(cipher)`（重复安装报错：换主密钥等于旧密文全废）；`init` 在安卓上先查桥，没装直接报「先调 installKeystore(cipher) 再 init(dataDir)」 |
+| `tl-mobile/Cargo.toml` | 加 `anyhow`（适配器把 `MobileError` 翻成 `anyhow::Error`，`tl-core` 侧只认 `anyhow`） |
+| `android/…/KeystoreCipherImpl.kt`（新） | Keystore 持 AES-256-GCM 主密钥（别名 `threadline.credentials`，`setKeySize(256)`、`ENCRYPTION_PADDING_NONE`）；密文布局 `nonce(12) || 密文+tag`；主密钥 `by lazy` 只加载一次，每次调用各建 `Cipher`（非线程安全）；失败抛 `MobileException.Failed`（含「主密钥可能已被系统作废，需重新导入配置」） |
+| Kotlin 绑定 | 从 NDK 产物重生成，`KeystoreCipher` / `installKeystore` 均在；`gradlew :app:compileDebugKotlin`、`:app:assembleDebug` 通过（debug APK 15.51 MB） |
+
+**验收**：`cargo test`（core 286 / protocol 25 / mobile 3）、clippy `-D warnings`、fmt、msocheck 全绿；
+`cargo ndk … build -p tl-mobile --release` 与 `gradlew :app:assembleDebug` 通过。
+
+**新增测试**：`cipher_bridge_forwards_and_keeps_the_reason`（假 cipher：密文≠明文、可还原；失败时错误原文带出去）。
+
+**顺序约束（写进代码注释与测试计划 M-08）**：`installKeystore(...)` **必须先于** `init(dataDir)`——
+凭据文件读写都经它，装晚了 `init` 直接报错；重复安装直接拒绝，不静默换主密钥。
+
+**踩到的点**：
+
+1. 适配器只在安卓与测试里存在，宿主普通构建里 `use ... KeystoreCipher` 会报 unused import → 该 `use` 单独加
+   `#[cfg(any(target_os = "android", test))]`。
+2. UniFFI 回调返回 `Result` 时，Kotlin 侧方法带 `@Throws(MobileException)`；**不要**从回调里抛原生异常
+   （会走到 unexpected 分支），一律构造 `MobileException.Failed`。
+3. Keystore 密钥被系统作废（改锁屏/恢复出厂）时只能「解不开」，不能重建密钥后假装成功——否则旧密文会被
+   当成「空凭据」悄悄丢掉。解密失败一律上抛，由核心标「凭据不可读」。

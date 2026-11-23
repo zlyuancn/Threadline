@@ -91,9 +91,10 @@ B0–B6 已完成并可运行：
 `-L` 转发真拿到页面、`127.0.0.x` 回环别名可绑且 WebView cookie 按 host 隔离。
 技术路线成立，**不退 `aws-lc-rs`、不翻案 sshj**。设计文档已于 2026-11-23 修订（术语「服务器/隧道/应用」三层、
 首屏=应用磁贴、首次接入=二维码带凭据、网络位置二态、配置迁移 4 个动作）；**A1.0（协议双入口 + 桌面侧
-「内网 ⇄ 外网」开关与表单两条入口）与 A1.2（`tl-mobile` 门面持 `Services`，导出列表 / 启停 / 切位置 / 订阅）已落地**。
-下一步：A1.3 Keystore（安卓分支现在存不了凭据）→ A1.4 Compose 骨架（`CoreService` 调 `init`）→ A1.5 导入通道。
-进度见 `docs/TODO.md`「待办 → 安卓端」。
+「内网 ⇄ 外网」开关与表单两条入口）、A1.2（`tl-mobile` 门面持 `Services`，导出列表 / 启停 / 切位置 / 订阅）、
+A1.3（Keystore 桥：核心只经 `KeystoreBridge` 转发、没有桥就报错；Kotlin `KeystoreCipherImpl` 持主密钥）已落地**。
+下一步：A1.4 Compose 骨架（`CoreService` 里 `installKeystore` → `init`，3 个 tab，`subscribe` → `StateFlow`）
+→ A1.5 导入通道。进度见 `docs/TODO.md`「待办 → 安卓端」。
 
 注意：`android/` 里的 `SpikeActivity` / `WebSpikeActivity` 是**验证工具，不是产品界面**，
 裸表单刻意暴露实现细节（监听地址、远端目标、指纹框），不得作为 UI 依据。

@@ -8,7 +8,7 @@
 | 批次 | 状态 | 详情 |
 |---|---|---|
 | B7 收口（环境验证 + 安装实装） | 🚧 进行中 | `docs/TESTPLAN.md` |
-| 安卓端 A0–A5（`-L` + 内置浏览器） | 🚧 A0 已完成（2026-11-21 真机通过）；设计已修订；**A1 进行中：A1.0（协议 + 桌面侧）与 A1.2（门面）已落地，剩 A1.3 Keystore 与 A1.4 Compose 骨架** | `docs/plans/2026-11-19-android-client-design.md`、`docs/plans/2026-11-19-android-client-plan.md` |
+| 安卓端 A0–A5（`-L` + 内置浏览器） | 🚧 A0 已完成（2026-11-21 真机通过）；设计已修订；**A1 进行中：A1.0（协议 + 桌面侧）、A1.2（门面）、A1.3（Keystore）已落地，剩 A1.4 Compose 骨架与 A1.5 导入通道** | `docs/plans/2026-11-19-android-client-design.md`、`docs/plans/2026-11-19-android-client-plan.md` |
 | 服务器管理 P2 · 终端 | 🚧 代码侧完成（2026-11-19），真机待验 | `docs/plans/2026-11-19-server-terminal-design.md`、`docs/plans/2026-11-19-server-terminal-plan.md` |
 
 代码侧 B0–B6 已全部完成（见 `DONE.md`）。剩下的都是**只能在真机上做**的验证。
@@ -65,9 +65,16 @@ C 档（DNS 劫持）留后续。技术栈：Kotlin + Compose + Rust 共享核�
   Kotlin 绑定已按 NDK 产物重新生成（`uniffi-bindgen --library … .so`），`gradlew :app:assembleDebug` 通过
   （debug APK 15.47 MB，arm64 `.so` 8.01 MB）。单测：`facade_reads_the_data_dir_and_maps_records`（1 项）。
   尚未接线到界面：`init` 的调用方是 A1.4 的 `CoreService`。
-- [ ] A1.3 Keystore：`foundation/secret.rs` 的安卓分支现在**直接报错**，手机存不了凭据；要按设计走 Kotlin 回调
-  （Keystore 持 AES-256-GCM 主密钥，Rust 只持密文 + nonce）。
-- [ ] A1.4 Compose 骨架：`CoreService`（`startForeground` + `init(dataDir)`）、3 个 tab、`subscribe` → `StateFlow`。
+- [x] **A1.3 Keystore（2026-11-23 完成）**：`secret.rs` 加平台无关的 `KeystoreBridge` 契约（`seal`/`open`），
+  安卓分支只经桥转发、**没有桥就报错**（不落明文）；`install_keystore()` + `keystore_installed()`。
+  门面侧：`KeystoreCipher` 回调接口（`#[uniffi::export(callback_interface)]`）+ `CipherBridge` 适配器 +
+  `installKeystore(cipher)`（重复安装报错——换主密钥等于旧密文全废）；`init` 在安卓上先检查桥是否装好，
+  没装直接报「先调 installKeystore 再 init」。Kotlin：`android/…/KeystoreCipherImpl.kt`（Keystore 持
+  AES-256-GCM 主密钥、别名 `threadline.credentials`、密文布局 `nonce(12) || 密文+tag`、密钥被系统作废时抛
+  `MobileException.Failed` 让核心标「凭据不可读」）。`atomic.rs` 的 unix `rename` 分支此前已在。
+  单测：`cipher_bridge_forwards_and_keeps_the_reason`（转发 + 错误原文）；真机项 `TESTPLAN` M-07。
+- [ ] A1.4 Compose 骨架：`CoreService`（`startForeground` + `installKeystore(KeystoreCipherImpl())` + `init(dataDir)`）、
+  3 个 tab、`subscribe` → `StateFlow`。
 - [ ] A2 转发管理：列表、增删改、启停、主机密钥确认、退避重连（复用现有模型；`tl-mobile` 已能启停，缺的是界面与 keeper）
 - [ ] A3 浏览器入口：WebView 宿主、回环别名开关、cookie 隔离验证、明文白名单
 - [ ] A4 前台服务：常驻通知、进程被杀恢复、Doze 引导、日志导出
@@ -390,11 +397,11 @@ C 档（DNS 劫持）留后续。技术栈：Kotlin + Compose + Rust 共享核�
 - **已真机验证**：真实 sshd 打通并跑通数据面（T-01）；主机密钥确认 → 信任 → 重新启动的完整用户流程。
 - **未做**：断线恢复与 keepalive 失效（T-06/T-09）、UAC 自启实测、零登录会话实测、卸载残留检查、
   本机程序接域名的真机链路。
-- **下一步**：安卓端 **A0 已完成**（2026-11-21 真机通过）、**设计已修订**、**A1.0（协议 + 桌面侧）与 A1.2（门面）
-  已落地**（2026-11-23）。接着按计划推 **A1.3 Keystore**（`secret.rs` 安卓分支现在直接报错，存不了凭据）
-  → **A1.4 Compose 骨架**（`CoreService` 调 `init`、3 个 tab、`subscribe` → `StateFlow`）→ **A1.5 导入通道**。
-  `tl-mobile` 已能启停与切位置，但界面上还没有调用方；keeper（断线自动恢复）仍由核心内部负责，A2 接界面。
-  真机项先按 `docs/TESTPLAN.md` 第七节（桌面）与第八节（安卓）点检。
+- **下一步**：安卓端 **A0 已完成**、**设计已修订**、**A1.0（协议 + 桌面侧）、A1.2（门面）、A1.3（Keystore）已落地**
+  （2026-11-23）。接着推 **A1.4 Compose 骨架**：`CoreService`（前台服务）里按
+  `installKeystore(KeystoreCipherImpl())` → `init(dataDir)` 的顺序装配，3 个 tab 接真数据、`subscribe` → `StateFlow`。
+  之后 **A1.5 导入通道**（两条路 + 口令解密）——那是手机能拿到配置的唯一入口。
+  真机项按 `docs/TESTPLAN.md` 第七节（桌面）与第八节（安卓，含 M-07 Keystore）点检。
   spike 的裸表单（`SpikeActivity` / `WebSpikeActivity`）只是验证工具，不得当作产品界面依据。
   桌面侧并行先解决"安全软件白名单"（否则面板无法连外部 SSH），其余按「待办」逐条验证。
 - **拍板记录**：

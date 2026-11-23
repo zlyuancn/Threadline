@@ -650,8 +650,36 @@ internal open class UniffiForeignFutureResultVoid(
 internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
     fun callback(`callbackData`: Long,`result`: UniffiForeignFutureResultVoid.UniffiByValue,)
 }
+internal interface UniffiCallbackInterfaceKeystoreCipherMethod0 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`plaintext`: RustBuffer.ByValue,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceKeystoreCipherMethod1 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`sealed`: RustBuffer.ByValue,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,)
+}
 internal interface UniffiCallbackInterfaceCoreListenerMethod0 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+@Structure.FieldOrder("uniffiFree", "uniffiClone", "seal", "open")
+internal open class UniffiVTableCallbackInterfaceKeystoreCipher(
+    @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+    @JvmField internal var `uniffiClone`: UniffiCallbackInterfaceClone? = null,
+    @JvmField internal var `seal`: UniffiCallbackInterfaceKeystoreCipherMethod0? = null,
+    @JvmField internal var `open`: UniffiCallbackInterfaceKeystoreCipherMethod1? = null,
+) : Structure() {
+    class UniffiByValue(
+        `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+        `uniffiClone`: UniffiCallbackInterfaceClone? = null,
+        `seal`: UniffiCallbackInterfaceKeystoreCipherMethod0? = null,
+        `open`: UniffiCallbackInterfaceKeystoreCipherMethod1? = null,
+    ): UniffiVTableCallbackInterfaceKeystoreCipher(`uniffiFree`,`uniffiClone`,`seal`,`open`,), Structure.ByValue
+
+   internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceKeystoreCipher) {
+        `uniffiFree` = other.`uniffiFree`
+        `uniffiClone` = other.`uniffiClone`
+        `seal` = other.`seal`
+        `open` = other.`open`
+    }
+
 }
 @Structure.FieldOrder("uniffiFree", "uniffiClone", "changed")
 internal open class UniffiVTableCallbackInterfaceCoreListener(
@@ -703,6 +731,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_tl_mobile_checksum_func_init(
     ): Int
+    external fun uniffi_tl_mobile_checksum_func_install_keystore(
+    ): Int
     external fun uniffi_tl_mobile_checksum_func_list_servers(
     ): Int
     external fun uniffi_tl_mobile_checksum_func_list_tunnels(
@@ -727,6 +757,10 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_tl_mobile_checksum_method_forward_traffic(
     ): Int
+    external fun uniffi_tl_mobile_checksum_method_keystorecipher_seal(
+    ): Int
+    external fun uniffi_tl_mobile_checksum_method_keystorecipher_open(
+    ): Int
     external fun uniffi_tl_mobile_checksum_method_corelistener_changed(
     ): Int
     external fun ffi_tl_mobile_uniffi_contract_version(
@@ -746,6 +780,7 @@ internal object UniffiLib {
     init {
         Native.register(UniffiLib::class.java, findLibraryName(componentName = "tl_mobile"))
         uniffiCallbackInterfaceCoreListener.register(this)
+        uniffiCallbackInterfaceKeystoreCipher.register(this)
         
     }
 
@@ -764,6 +799,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_tl_mobile_fn_method_forward_traffic(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_tl_mobile_fn_init_callback_vtable_keystorecipher(`vtable`: UniffiVTableCallbackInterfaceKeystoreCipher,
+    ): Unit
     external fun uniffi_tl_mobile_fn_init_callback_vtable_corelistener(`vtable`: UniffiVTableCallbackInterfaceCoreListener,
     ): Unit
     external fun uniffi_tl_mobile_fn_func_build_info(uniffi_out_err: UniffiRustCallStatus, 
@@ -771,6 +808,8 @@ internal object UniffiLib {
     external fun uniffi_tl_mobile_fn_func_data_dir(uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_tl_mobile_fn_func_init(`dataDir`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_tl_mobile_fn_func_install_keystore(`cipher`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_tl_mobile_fn_func_list_servers(uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -914,6 +953,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_tl_mobile_checksum_func_init() and 0xFFFF) != 46090) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_tl_mobile_checksum_func_install_keystore() and 0xFFFF) != 47693) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_tl_mobile_checksum_func_list_servers() and 0xFFFF) != 50458) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -948,6 +990,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_tl_mobile_checksum_method_forward_traffic() and 0xFFFF) != 5989) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_tl_mobile_checksum_method_keystorecipher_seal() and 0xFFFF) != 46711) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_tl_mobile_checksum_method_keystorecipher_open() and 0xFFFF) != 22804) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_tl_mobile_checksum_method_corelistener_changed() and 0xFFFF) != 58875) {
@@ -1314,6 +1362,25 @@ public object FfiConverterString: FfiConverter<String, RustBuffer.ByValue> {
         val byteBuf = toUtf8(value)
         buf.putInt(byteBuf.limit())
         buf.put(byteBuf)
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterByteArray: FfiConverterRustBuffer<ByteArray> {
+    override fun read(buf: ByteBuffer): ByteArray {
+        val len = buf.getInt()
+        val byteArr = ByteArray(len)
+        buf.get(byteArr)
+        return byteArr
+    }
+    override fun allocationSize(value: ByteArray): ULong {
+        return 4UL + value.size.toULong()
+    }
+    override fun write(value: ByteArray, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        buf.put(value)
     }
 }
 
@@ -2280,6 +2347,97 @@ public object FfiConverterTypeCoreListener: FfiConverterCallbackInterface<CoreLi
 
 
 
+
+/**
+ * Kotlin 侧的加解密实现（安卓 Keystore）。
+ *
+ * 主密钥由 Keystore 持有、**不可导出**；这里只暴露「给明文、还密文」这一步。
+ * 密文布局由实现决定（当前 Kotlin 侧是 `nonce(12) || 密文+tag`），核心不解析它。
+ */
+public interface KeystoreCipher {
+    
+    fun `seal`(`plaintext`: kotlin.ByteArray): kotlin.ByteArray
+    
+    fun `open`(`sealed`: kotlin.ByteArray): kotlin.ByteArray
+    
+    companion object
+}
+
+
+
+// Put the implementation in an object so we don't pollute the top-level namespace
+internal object uniffiCallbackInterfaceKeystoreCipher {
+    internal object `seal`: UniffiCallbackInterfaceKeystoreCipherMethod0 {
+        override fun callback(`uniffiHandle`: Long,`plaintext`: RustBuffer.ByValue,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeKeystoreCipher.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`seal`(
+                    FfiConverterByteArray.lift(`plaintext`),
+                )
+            }
+            val writeReturn = { value: kotlin.ByteArray -> uniffiOutReturn.setValue(FfiConverterByteArray.lower(value)) }
+            uniffiTraitInterfaceCallWithError(
+                uniffiCallStatus,
+                makeCall,
+                writeReturn,
+                { e: MobileException -> FfiConverterTypeMobileError.lower(e) }
+            )
+        }
+    }
+    internal object `open`: UniffiCallbackInterfaceKeystoreCipherMethod1 {
+        override fun callback(`uniffiHandle`: Long,`sealed`: RustBuffer.ByValue,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeKeystoreCipher.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`open`(
+                    FfiConverterByteArray.lift(`sealed`),
+                )
+            }
+            val writeReturn = { value: kotlin.ByteArray -> uniffiOutReturn.setValue(FfiConverterByteArray.lower(value)) }
+            uniffiTraitInterfaceCallWithError(
+                uniffiCallStatus,
+                makeCall,
+                writeReturn,
+                { e: MobileException -> FfiConverterTypeMobileError.lower(e) }
+            )
+        }
+    }
+
+    internal object uniffiFree: UniffiCallbackInterfaceFree {
+        override fun callback(handle: Long) {
+            FfiConverterTypeKeystoreCipher.handleMap.remove(handle)
+        }
+    }
+
+    internal object uniffiClone: UniffiCallbackInterfaceClone {
+        override fun callback(handle: Long): Long {
+            return FfiConverterTypeKeystoreCipher.handleMap.clone(handle)
+        }
+    }
+
+    internal var vtable = UniffiVTableCallbackInterfaceKeystoreCipher.UniffiByValue(
+        uniffiFree,
+        uniffiClone,
+        `seal`,
+        `open`,
+    )
+
+    // Registers the foreign callback with the Rust side.
+    // This method is generated for each callback interface.
+    internal fun register(lib: UniffiLib) {
+        lib.uniffi_tl_mobile_fn_init_callback_vtable_keystorecipher(vtable)
+    }
+}
+
+/**
+ * The ffiConverter which transforms the Callbacks in to handles to pass to Rust.
+ *
+ * @suppress
+ */
+public object FfiConverterTypeKeystoreCipher: FfiConverterCallbackInterface<KeystoreCipher>()
+
+
+
+
 /**
  * @suppress
  */
@@ -2426,6 +2584,22 @@ public object FfiConverterSequenceTypeTunnelInfo: FfiConverterRustBuffer<List<Tu
     
         
         FfiConverterString.lower(`dataDir`),_status)
+}
+    
+    
+
+        /**
+         * 装上安卓端加解密桥（Kotlin 的 `KeystoreCipher`）。
+         *
+         * **必须在 `init` 之前**调：凭据文件的读写都经它，装晚了 `init` 会直接报错。
+         */
+    @Throws(MobileException::class) fun `installKeystore`(`cipher`: KeystoreCipher)
+        = 
+    uniffiRustCallWithError(MobileException) { _status ->
+    UniffiLib.uniffi_tl_mobile_fn_func_install_keystore(
+    
+        
+        FfiConverterTypeKeystoreCipher.lower(`cipher`),_status)
 }
     
     

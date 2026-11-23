@@ -158,3 +158,5 @@
 | M-04 | 启停 | `startTunnel(id)` 后状态离开 `stopped`（`connecting` → `running`）；`stopTunnel(id)` 回 `stopped`；指纹不一致抛 `FingerprintMismatch`，**没有"仍然继续"** | 真机 |
 | M-05 | 订阅 | `subscribe(listener)` 后启停一条服务，`changed()` 被回调；界面按回调整体重拉即可对齐 | 真机 |
 | M-06 | 门面不得藏写接口 | 生成的 Kotlin 绑定里**没有** `createServer` / `patchServer` / `patchTunnel` 之类（`grep` 为 0）：手机只消费，配置只能从导入通道进来 | 代码 |
+| M-07 | Keystore 加密落盘 | 导入一条带凭据的配置 → `files/credentials.dat` 里 `strings` 搜不到密码/私钥明文；杀进程重启后仍能连（主密钥可用）；卸载重装后旧 `credentials.dat` 解不开，界面给「凭据不可读，请重新导入」而不是崩 | 真机 |
+| M-08 | 没装桥就失败 | 安卓上不调 `installKeystore` 直接 `init(dataDir)` → 抛「先调 installKeystore(cipher) 再 init」；重复调 `installKeystore` → 抛「已经装过了」，不静默换主密钥 | 真机 |

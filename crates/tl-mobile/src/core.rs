@@ -16,6 +16,8 @@ use tl_core::models::server::ServerStore;
 use tl_core::models::tunnel::TunnelStore;
 use tl_protocol::{EndpointKind, RunMode, ServerDto, TunnelState, TunnelView};
 
+#[cfg(any(target_os = "android", test))]
+use crate::api::KeystoreCipher;
 use crate::api::{EndpointSwitch, MobileError, ServerInfo, TunnelInfo};
 
 /// 整个进程一个核心实例（安卓是单进程，没有第二个消费者）。
@@ -152,11 +154,61 @@ fn to_tunnel_info(view: &TunnelView) -> TunnelInfo {
 
 // ─────────────────────── 导出给 Kotlin ───────────────────────
 
+/// 把 UniFFI 回调适配成核心要的 [`tl_core::foundation::secret::KeystoreBridge`]。
+///
+/// 只在安卓构建与宿主测试里存在：桌面**不**用桥（那边是 DPAPI），
+/// 但适配器本身是纯转发，宿主上能单测，改门面不必换机器。
+#[cfg(any(target_os = "android", test))]
+struct CipherBridge(Box<dyn KeystoreCipher>);
+
+#[cfg(any(target_os = "android", test))]
+impl tl_core::foundation::secret::KeystoreBridge for CipherBridge {
+    fn seal(&self, plaintext: &[u8]) -> anyhow::Result<Vec<u8>> {
+        self.0
+            .seal(plaintext.to_vec())
+            .map_err(|e| anyhow::anyhow!(e.to_string()))
+    }
+
+    fn open(&self, sealed: &[u8]) -> anyhow::Result<Vec<u8>> {
+        self.0
+            .open(sealed.to_vec())
+            .map_err(|e| anyhow::anyhow!(e.to_string()))
+    }
+}
+
+/// 装上安卓端加解密桥（Kotlin 的 `KeystoreCipher`）。
+///
+/// **必须在 `init` 之前**调：凭据文件的读写都经它，装晚了 `init` 会直接报错。
+#[cfg(target_os = "android")]
+#[uniffi::export]
+pub fn install_keystore(cipher: Box<dyn KeystoreCipher>) -> Result<(), MobileError> {
+    if tl_core::foundation::secret::keystore_installed() {
+        // 重复安装等于换主密钥：旧密文再也解不开，不能悄悄接受。
+        return Err(MobileError::Failed {
+            reason: "Keystore 桥已经装过了，不能再换".to_string(),
+        });
+    }
+    if !tl_core::foundation::secret::install_keystore(Box::new(CipherBridge(cipher))) {
+        return Err(MobileError::Failed {
+            reason: "Keystore 桥装不上（已被别的线程占了）".to_string(),
+        });
+    }
+    Ok(())
+}
+
 /// 初始化核心：建数据目录、装配 `Services`。**幂等**，重复调用不做任何事。
 #[uniffi::export]
 pub fn init(data_dir: String) -> Result<(), MobileError> {
     if CORE.get().is_some() {
         return Ok(());
+    }
+    // 安卓：没有 Keystore 桥就没有凭据加密，早失败比等第一次存密码才炸清楚。
+    #[cfg(target_os = "android")]
+    if !tl_core::foundation::secret::keystore_installed() {
+        return Err(MobileError::Failed {
+            reason: "先调 installKeystore(cipher) 再 init(dataDir)：手机没有它就无法加密凭据"
+                .to_string(),
+        });
     }
     let dir = PathBuf::from(data_dir);
     std::fs::create_dir_all(&dir).map_err(|e| MobileError::Failed {
@@ -285,6 +337,47 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("dir");
         dir
+    }
+
+    /// 加解密适配器只是转发：明文进、密文出，错误原因原样带出去（Kotlin 侧据此提示）。
+    #[test]
+    fn cipher_bridge_forwards_and_keeps_the_reason() {
+        use tl_core::foundation::secret::KeystoreBridge;
+
+        struct Xor;
+        impl KeystoreCipher for Xor {
+            fn seal(&self, plaintext: Vec<u8>) -> Result<Vec<u8>, MobileError> {
+                Ok(plaintext.iter().map(|b| b ^ 0x5a).collect())
+            }
+
+            fn open(&self, sealed: Vec<u8>) -> Result<Vec<u8>, MobileError> {
+                Ok(sealed.iter().map(|b| b ^ 0x5a).collect())
+            }
+        }
+
+        struct Broken;
+        impl KeystoreCipher for Broken {
+            fn seal(&self, _plaintext: Vec<u8>) -> Result<Vec<u8>, MobileError> {
+                Err(MobileError::Failed {
+                    reason: "Keystore 被锁".into(),
+                })
+            }
+
+            fn open(&self, _sealed: Vec<u8>) -> Result<Vec<u8>, MobileError> {
+                Err(MobileError::Failed {
+                    reason: "Keystore 被锁".into(),
+                })
+            }
+        }
+
+        let bridge = CipherBridge(Box::new(Xor));
+        let sealed = bridge.seal(b"pw").expect("seal");
+        assert_ne!(sealed, b"pw", "密文不能等于明文");
+        assert_eq!(bridge.open(&sealed).expect("open"), b"pw");
+
+        let broken = CipherBridge(Box::new(Broken));
+        let err = broken.seal(b"pw").expect_err("必须失败");
+        assert!(err.to_string().contains("Keystore 被锁"), "{err}");
     }
 
     /// 门面只做映射：这里验证「磁盘上的配置 → Kotlin 拿到的形状」这条链，

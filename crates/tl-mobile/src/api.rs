@@ -55,6 +55,17 @@ pub struct EndpointSwitch {
     pub failures: Vec<String>,
 }
 
+/// Kotlin 侧的加解密实现（安卓 Keystore）。
+///
+/// 主密钥由 Keystore 持有、**不可导出**；这里只暴露「给明文、还密文」这一步。
+/// 密文布局由实现决定（当前 Kotlin 侧是 `nonce(12) || 密文+tag`），核心不解析它。
+#[uniffi::export(callback_interface)]
+pub trait KeystoreCipher: Send + Sync {
+    fn seal(&self, plaintext: Vec<u8>) -> Result<Vec<u8>, MobileError>;
+
+    fn open(&self, sealed: Vec<u8>) -> Result<Vec<u8>, MobileError>;
+}
+
 /// 一条 `-L` 转发的启动参数（A0 spike 只支持密码登录）。
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ForwardRequest {
