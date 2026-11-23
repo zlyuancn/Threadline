@@ -8,7 +8,7 @@
 | 批次 | 状态 | 详情 |
 |---|---|---|
 | B7 收口（环境验证 + 安装实装） | 🚧 进行中 | `docs/TESTPLAN.md` |
-| 安卓端 A0–A5（`-L` + 内置浏览器） | 🚧 A0 已完成（2026-11-21 真机通过）；设计已修订；**A1 进行中：A1.0 / A1.2 / A1.3 / A1.4 已落地；A1.5 只完成文件通道（2026-11-23），扫码与局域网通道待补（缺扫码组件，外网不可达）** | `docs/plans/2026-11-19-android-client-design.md`、`docs/plans/2026-11-19-android-client-plan.md` |
+| 安卓端 A0–A5（`-L` + 内置浏览器） | 🚧 A0 已完成（2026-11-21 真机通过）；设计已修订；**A1 进行中：A1.0 / A1.2 / A1.3 / A1.4 已落地；A1.5 只完成文件通道（2026-11-23），扫码与局域网通道待补（缺扫码组件，外网不可达）；A1.6 桌面端「配置迁移」已完成（2026-11-23）** | `docs/plans/2026-11-19-android-client-design.md`、`docs/plans/2026-11-19-android-client-plan.md` |
 | 服务器管理 P2 · 终端 | 🚧 代码侧完成（2026-11-19），真机待验 | `docs/plans/2026-11-19-server-terminal-design.md`、`docs/plans/2026-11-19-server-terminal-plan.md` |
 
 代码侧 B0–B6 已全部完成（见 `DONE.md`）。剩下的都是**只能在真机上做**的验证。
@@ -87,6 +87,26 @@ C 档（DNS 劫持）留后续。技术栈：Kotlin + Compose + Rust 共享核�
   接口与包格式已就位，只差相机 + 扫码组件与联调。
 - [ ] **A1.5 真机点检**：按 `docs/TESTPLAN.md` 第十节逐条跑（含 M-07 导入后 `credentials.dat` 无明文）。
   真机项需先有 A1.6 导出的真实包，当前只能自造包做冒烟。
+- [x] **A1.6 桌面端「配置迁移」（2026-11-23 完成）**：设置页新增「配置迁移」面板，四个平铺动作
+  两进两出（从文件导入 / 从局域网地址导入 / 导出到文件 / 分享到局域网）。
+  核心新增六条端点：`/mobile/export`、`/mobile/fetch`、`/mobile/preview`、`/mobile/apply`、
+  `GET|POST|DELETE /mobile/share`；出包与解密复用 A1.5 的 `foundation/bundle.rs` +
+  `business/mobile_import.rs`（`mobile_import::open` 解密后预览/落盘各解一次，不缓存明文）。
+  口令由核心生成（`bundle::generate_passphrase`：20 字节随机 → 32 位 base32，160 bit）。
+  分享服务落 `business/share_lan.rs`：**只绑私网地址**（`foundation/net_local` UDP 选路探测）+ 随机端口，
+  16 字节 hex 一次性 token；地址态不吐口令、被取走一次即 404 并切口令态；「重新生成」换 token + 新口令，
+  旧会话代数 +1 立刻失效；关窗 `DELETE` 即停并释放端口。取包由核心代取（WebView 直连会被 CORS 拦）：
+  私网校验 / 5 秒超时 / 4 MB 上限 / 只收 `application/octet-stream` / 校验 `TLMB` 魔数
+  （`foundation/http_get.rs` 手写最小 GET，不引 reqwest）。
+  前端：`api/mobile.ts`、`models/migration.ts`（口令分组与归一化，口径同核心）、`models/qr.ts` +
+  `components/QrCode.vue`（vendored `qrcode-generator` 1.4.4，M 级；地址 v5 33×33、口令 v3）、
+  `MigrationPanel` + `ExportMobileDialog`（保存成功后才给「显示口令」，未看口令就关窗会拦一次）+
+  `ImportMobileDialog` + `ImportPreviewDialog` + `ShareLanDialog`（1 秒轮询相位、5 分钟无操作自动关）。
+  Tauri `save_profile_package` / `open_profile_package` 增可选 `extension`（`.threadline` / `.tlmobile`）。
+  单测：核心 318（+19：口令格式 / 出包闭环 / 取包校验 / 一次性地址 / 重新生成 / 端口释放）、前端 206（+14：口令与二维码）。
+  两处计划外决定记在 `DONE.md`（取包放核心、QR 不新增 npm 依赖）。
+- [ ] **A1.6 真机联调**：桌面导出 → 微信发到手机 → App 导入；再走一次「局域网分享 → 手机取包」。
+  需要手机端扫码组件（A1.5 扫码通道）才能全流程走通；文件通道可先验。验收项见 `docs/TESTPLAN.md` 第十一节 G-01…G-09。
 - [ ] A2 转发管理：列表、增删改、启停、主机密钥确认、退避重连（复用现有模型；`tl-mobile` 已能启停，缺的是界面与 keeper）
 - [ ] A3 浏览器入口：WebView 宿主、回环别名开关、cookie 隔离验证、明文白名单
 - [ ] A4 前台服务：常驻通知、进程被杀恢复、Doze 引导、日志导出
@@ -414,9 +434,9 @@ C 档（DNS 劫持）留后续。技术栈：Kotlin + Compose + Rust 共享核�
   确认页 → 按 `server_id` 作用域替换落盘；解密与合并都在 `tl-core`（`foundation/bundle.rs` +
   `business/mobile_import.rs`），门面只 `preview_bundle` / `apply_bundle` 两个映射函数，
   `MobileError::ImportRejected { code }` 让 Kotlin 按类型给文案。**导入不自动拨号**。
-  接着两件事，谁先都行：① **A1.5 扫码 + 局域网通道**（CameraX + ML Kit；当前外网不可达，依赖下不来，
-  接口与包格式已就位）；② **A1.6 桌面端「配置迁移」**（4 个动作 + 加密导出 + 临时分享服务）——
-  没有它就没有真实可导入的包，端到端联调必须等它。
+  **A1.6 桌面端「配置迁移」已落地**（2026-11-23）：真实可导入的包现在能出了（文件 / 局域网两条通道）。
+  接着只剩两件：① **A1.5 扫码 + 局域网通道**（CameraX + ML Kit；当前外网不可达，依赖下不来，
+  接口与包格式已就位）；② **A1.6 真机联调**（文件通道可先验，扫码通道要先有 ①）。
   真机项按 `docs/TESTPLAN.md` 第七节（桌面）、第八节（门面，含 M-07 Keystore）、第九节（界面骨架）
   与第十节（导入通道）点检。
   spike 的裸表单（`SpikeActivity` / `WebSpikeActivity`）只是验证工具，不得当作产品界面依据。

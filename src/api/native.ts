@@ -340,8 +340,8 @@ export async function exportGatewayCa(): Promise<string | null> {
 /* ───────────── 配置包：系统文件对话框 ───────────── */
 
 /**
- * base64 转换放在这一层而不是 import `models/profile`：
- * api 层不依赖 models 层（分层由 msocheck 守着），而且只有两个函数。
+ * base64 转换留在这里而不复用 `models/migration`：
+ * api 层不依赖 models 层（分层由 msocheck 守着），而且只有这两个函数。
  */
 function toBase64(data: Uint8Array): string {
   let binary = '';
@@ -370,6 +370,8 @@ function fromBase64(text: string): Uint8Array {
 export async function saveProfilePackage(
   bytes: Uint8Array,
   defaultName: string,
+  /** 包扩展名（当前为 `tlmobile`）；决定系统对话框的文件过滤项。 */
+  extension = 'threadline',
 ): Promise<string | null> {
   if (!isTauri()) {
     return null;
@@ -377,11 +379,12 @@ export async function saveProfilePackage(
   return invoke<string | null>('save_profile_package', {
     bytesBase64: toBase64(bytes),
     defaultName,
+    extension,
   });
 }
 
 /** 导入配置包：弹系统打开对话框，读回文件名与内容；取消时返回 null。 */
-export async function openProfilePackage(): Promise<{
+export async function openProfilePackage(extension = 'threadline'): Promise<{
   name: string;
   bytes: Uint8Array;
 } | null> {
@@ -390,6 +393,7 @@ export async function openProfilePackage(): Promise<{
   }
   const picked = await invoke<{ name: string; data: string } | null>(
     'open_profile_package',
+    { extension },
   );
   if (!picked) {
     return null;

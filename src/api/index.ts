@@ -65,9 +65,13 @@ export const serversApi = {
   session: (id: string) => http.get<SessionState>(`/servers/${id}/session`),
   setEnabled: (id: string, enabled: boolean) =>
     http.post<ServerEnabledResult>(`/servers/${id}/enabled`, { enabled }),
-  /** 切「内网 / 外网」：核心记下位置，并把正在连着的会话按新入口重建。 */
+  /**
+   * 切「内网 / 外网」：核心记下位置，并把正在连着的会话按新入口重建。
+   *
+   * 走 `putSlow`：重建会话是 SSH 握手，几条隧道同时重连时会超过普通超时。
+   */
   setEndpointMode: (mode: EndpointKind) =>
-    http.put<EndpointModeResult>('/endpoint-mode', { mode }),
+    http.putSlow<EndpointModeResult>('/endpoint-mode', { mode }),
   disconnectSession: (id: string) =>
     http.post<SessionClosed>(`/servers/${id}/session/disconnect`),
   acceptHostKey: (id: string, req: AcceptHostKeyRequest) =>
@@ -279,3 +283,6 @@ export const runtimeApi = {
   shutdown: () => http.post<ShutdownAccepted>('/shutdown'),
   logs: (tail = 200) => http.get<LogsResponse>(`/logs?tail=${tail}`),
 };
+
+// 配置迁移（配置包）：端点较多且自成一组，放在单独文件里，这里只做统一出口。
+export { mobileApi } from './mobile';

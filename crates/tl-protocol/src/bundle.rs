@@ -1,4 +1,4 @@
-//! 手机配置包（`.tlmobile`）的**包内明文契约**。
+//! 配置包（`.tlmobile`）的**包内明文契约**。
 //!
 //! 归属：共享契约。拥有：包解出来的文档结构（服务器 / 服务 / 凭据载荷）、包体常量，
 //! 以及「解密后给界面看什么」的预览结构。
@@ -14,14 +14,14 @@
 //! key  = Argon2id(规范化口令, salt, m=64MiB, t=3, p=1, 32B)
 //! ```
 //!
-//! 与桌面 `.threadline` 包的关系：那是前端 zip + 无凭据；这是给手机的加密单文件。
+//! 包不区分收件人：手机首次接入、电脑之间搬家都用它；旧的前端 zip 包（`.threadline`）已下线。
 //! 两者字段语义对齐，但**各有各的版本号**，互不替代。
 
 use serde::{Deserialize, Serialize};
 
 use crate::{CredentialKind, HeaderRewrite, ServerEndpoint};
 
-/// 包体魔数。选 4 字节是为了让「这不是手机配置包」能在一开始就回答。
+/// 包体魔数。选 4 字节是为了让「这不是配置包」能在一开始就回答。
 pub const BUNDLE_MAGIC: [u8; 4] = *b"TLMB";
 
 /// 包体版本。**只增不改**：加字段走 `serde(default)`，改语义才升这个数。
@@ -128,13 +128,13 @@ pub struct BundleCredential {
 pub struct BundlePreview {
     pub generated_at: String,
     pub app_version: String,
-    /// 手机上还没有的服务器（按包内顺序）。
+    /// 导入端还没有的服务器（按包内顺序）。
     #[serde(default)]
     pub added: Vec<String>,
-    /// 将被整体替换的服务器（手机上已有同 id）。
+    /// 将被整体替换的服务器（导入端已有同 id）。
     #[serde(default)]
     pub replaced: Vec<String>,
-    /// 手机上保留不动的服务器（包里没出现）。
+    /// 导入端保留不动的服务器（包里没出现）。
     #[serde(default)]
     pub kept: Vec<String>,
     /// 覆盖时会被断开重连的服务器（当前连着会话或有服务在跑）。
@@ -152,7 +152,7 @@ pub struct BundleApplyResult {
     pub replaced: usize,
     pub kept: usize,
     pub credentials: usize,
-    /// 因与手机上别的服务器重名而被自动改名的条目。
+    /// 因与导入端别的服务器重名而被自动改名的条目。
     #[serde(default)]
     pub renamed: Vec<BundleRename>,
 }
@@ -161,6 +161,95 @@ pub struct BundleApplyResult {
 pub struct BundleRename {
     pub from: String,
     pub to: String,
+}
+
+// ─────────────────────── 桌面端「配置迁移」（A1.6）───────────────────────
+//
+// 四个平铺动作：从文件导入 / 从局域网地址导入 / 导出到文件 / 分享到局域网。
+// 它们的**包体完全相同**（都是 `.tlmobile`），差别只在「怎么把字节搬过去」：
+// 文件走系统对话框，局域网走临时 HTTP。因此这里只有两条搬运契约 + 一条分享状态。
+
+/// 导出一份配置包（`.tlmobile`）。
+///
+/// `server_ids` 为空 = 导出全部 SSH 服务器（内置「本机」永远不进包）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MobileExportRequest {
+    #[serde(default)]
+    pub server_ids: Vec<String>,
+    /// 勾上才把登录材料放进去。**不带凭据也照样加密**：包里仍有地址、用户名、指纹与服务结构。
+    #[serde(default)]
+    pub include_credentials: bool,
+}
+
+/// 出包结果。**凭据明文永不出现在这里**：它只存在于密文里，核心从不回显。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MobileExportResult {
+    /// `.tlmobile` 字节（base64）。前端只负责把它写进用户选的文件。
+    pub data_base64: String,
+    /// 32 字符 base32 口令（未分组）。界面按 4 字符一组展示，二维码里放原串。
+    pub passphrase: String,
+    /// 建议文件名，如 `2026-11-23-配置.tlmobile`。
+    pub file_name: String,
+    pub servers: usize,
+    pub forwards: usize,
+    pub credentials: usize,
+}
+
+/// 解密一个包（预览与落盘各调一次：口令错在第一步就挡住，落盘时重解一遍不缓存明文）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MobileBundleRequest {
+    pub data_base64: String,
+    pub passphrase: String,
+}
+
+/// 从局域网地址取包（地址是**对方**给的，核心代取）。
+///
+/// 为什么不让 WebView 直接 fetch：页面源是 `tauri.localhost`，请求局域网 IP 会被 CORS 拦；
+/// 由核心取也顺带把「只认私网地址 / 5 秒超时 / 体积上限」这三条判据放在一处。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MobileFetchRequest {
+    pub address: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MobileFetchResult {
+    pub data_base64: String,
+    pub bytes: usize,
+}
+
+/// 开始 / 重新生成一次局域网分享。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShareStartRequest {
+    #[serde(default)]
+    pub include_credentials: bool,
+}
+
+/// 分享的相位。**地址态口令不在屏幕上，口令态地址已失效**——两段式是这套流程的全部安全性。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SharePhase {
+    /// 没有正在进行的分享（关窗后、服务未启动）。
+    #[default]
+    Idle,
+    /// 就绪：地址与地址二维码可见，口令还在后台。
+    Address,
+    /// 地址已被取走（或用户提前重新生成）：地址失效，口令可见。
+    Passphrase,
+}
+
+/// 一次分享的当前状态。前端 1 秒轮询一次——分享窗口本来就要跑计时器，
+/// 再挂一条 SSE 事件类型只为这一个开关不划算。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShareStatus {
+    pub active: bool,
+    pub phase: SharePhase,
+    /// `http://192.168.x.x:47123/s/<32hex>`；不在地址态时为空。
+    pub address: String,
+    /// 口令（32 字符）。**只有切口令态之后才有值**。
+    pub passphrase: Option<String>,
+    pub servers: usize,
+    pub forwards: usize,
+    pub credentials: usize,
 }
 
 fn default_keepalive() -> u32 {

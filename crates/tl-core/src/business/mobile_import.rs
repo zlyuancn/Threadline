@@ -13,15 +13,28 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use anyhow::Result;
+use anyhow::{anyhow, Result};
+use base64::Engine;
 use tl_protocol::bundle::{
     BundleApplyResult, BundleCredential, BundleDocument, BundleForward, BundlePreview,
-    BundleRename, BundleServer,
+    BundleRename, BundleServer, MobileBundleRequest,
 };
 use tl_protocol::{CreateCredentialRequest, CreateTunnelRequest, ServerDto, ServerKind};
 
 use crate::business::{inline_credential_name, Services};
+use crate::foundation::bundle as bundle_crypto;
 use crate::models::RemoveDecision;
+
+/// 解密一份 `.tlmobile`。
+///
+/// **不缓存明文**：预览解一次、确认落盘再解一次。口令错在第一步就挡住，
+/// 落盘时重解一遍的代价（Argon2id 约 0.2 s）远小于"内存里留一份明文配置"的风险。
+pub fn open(req: &MobileBundleRequest) -> Result<BundleDocument> {
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(req.data_base64.as_bytes())
+        .map_err(|_| anyhow!("文件内容无法识别（不是有效的配置包）"))?;
+    bundle_crypto::open(&bytes, &req.passphrase).map_err(|e| anyhow!(e.to_string()))
+}
 
 /// 解密后先算差异：**不改任何配置**。界面拿它做「新增 N / 覆盖 M / 保留 K」的确认页。
 pub fn preview(services: &Services, doc: &BundleDocument) -> Result<BundlePreview> {

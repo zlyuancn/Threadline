@@ -18,6 +18,10 @@ use axum::response::Response;
 use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
+use tl_protocol::bundle::{
+    BundleApplyResult, BundlePreview, MobileBundleRequest, MobileExportRequest, MobileExportResult,
+    MobileFetchRequest, MobileFetchResult, ShareStartRequest, ShareStatus,
+};
 use tl_protocol::{
     AcceptHostKeyRequest, AppGroupList, AutostartStatus, ContainerAction, ContainerActionResult,
     ContainerDetail, ContainerList, ContainerLogs, ContainerStats, CreateCredentialRequest,
@@ -292,6 +296,21 @@ pub fn router(state: Arc<AppState>) -> Router {
             &format!("{API_PREFIX}/profile/import"),
             post(profile_import),
         )
+        // 配置包（`.tlmobile`）与「配置迁移」四个动作。
+        // 出包 / 取包 / 解密预览 / 落盘各一条；分享是一条会变的状态（GET 轮询 + POST 重生成 + DELETE 关闭）。
+        .route(&format!("{API_PREFIX}/mobile/export"), post(mobile_export))
+        .route(&format!("{API_PREFIX}/mobile/fetch"), post(mobile_fetch))
+        .route(
+            &format!("{API_PREFIX}/mobile/preview"),
+            post(mobile_preview),
+        )
+        .route(&format!("{API_PREFIX}/mobile/apply"), post(mobile_apply))
+        .route(
+            &format!("{API_PREFIX}/mobile/share"),
+            get(mobile_share_status)
+                .post(mobile_share_start)
+                .delete(mobile_share_stop),
+        )
         .route(&format!("{API_PREFIX}/shutdown"), post(shutdown))
         .route(&format!("{API_PREFIX}/logs"), get(logs))
         .layer(axum::middleware::from_fn_with_state(
@@ -304,6 +323,9 @@ pub fn router(state: Arc<AppState>) -> Router {
     public
         .merge(protected)
         .with_state(state)
+        // 配置包在 JSON 里以 base64 传输：4 MB 的包约 5.5 MB 文本，
+        // 超过 axum 默认的 2 MB 请求体上限。这里放到 8 MB——刚好容纳上限包 + JSON 外壳。
+        .layer(axum::extract::DefaultBodyLimit::max(8 * 1024 * 1024))
         .layer(cors_layer())
 }
 
@@ -1372,6 +1394,83 @@ async fn profile_import(
         .import_profile(req)
         .map(Json)
         .map_err(Into::into)
+}
+
+// ─────────────────────── 配置包 / 配置迁移 ───────────────────────
+
+/// 出包：返回密文（base64）与口令。**凭据明文永远不在这里**。
+async fn mobile_export(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<MobileExportRequest>,
+) -> Result<Json<MobileExportResult>, ApiFailure> {
+    state
+        .services
+        .export_mobile(req)
+        .map(Json)
+        .map_err(Into::into)
+}
+
+/// 核心代取局域网包：私网校验、5 秒超时、4 MB 上限都在业务层。
+async fn mobile_fetch(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<MobileFetchRequest>,
+) -> Result<Json<MobileFetchResult>, ApiFailure> {
+    state
+        .services
+        .fetch_mobile(req)
+        .await
+        .map(Json)
+        .map_err(Into::into)
+}
+
+/// 解密 + 差异预览。**不落盘**：界面确认后才走 `/mobile/apply`。
+async fn mobile_preview(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<MobileBundleRequest>,
+) -> Result<Json<BundlePreview>, ApiFailure> {
+    let document = state.services.open_mobile(&req).map_err(ApiFailure::from)?;
+    state
+        .services
+        .mobile_preview(&document)
+        .map(Json)
+        .map_err(Into::into)
+}
+
+/// 解密 + 按作用域替换落盘。解密重做一遍，不在两次请求之间缓存明文。
+async fn mobile_apply(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<MobileBundleRequest>,
+) -> Result<Json<BundleApplyResult>, ApiFailure> {
+    let document = state.services.open_mobile(&req).map_err(ApiFailure::from)?;
+    state
+        .services
+        .mobile_apply(document)
+        .await
+        .map(Json)
+        .map_err(Into::into)
+}
+
+async fn mobile_share_status(State(state): State<Arc<AppState>>) -> Json<ShareStatus> {
+    Json(state.services.share_status())
+}
+
+/// 开始或重新生成：同一个动作——都先收掉旧会话，旧地址立刻 404。
+async fn mobile_share_start(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<ShareStartRequest>,
+) -> Result<Json<ShareStatus>, ApiFailure> {
+    state
+        .services
+        .share_start(req.include_credentials)
+        .await
+        .map(Json)
+        .map_err(Into::into)
+}
+
+/// 关窗即停：端口随监听器释放。无会话时也返回 204（幂等）。
+async fn mobile_share_stop(State(state): State<Arc<AppState>>) -> StatusCode {
+    state.services.share_stop();
+    StatusCode::NO_CONTENT
 }
 
 #[derive(Debug, Deserialize)]

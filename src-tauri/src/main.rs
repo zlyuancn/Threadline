@@ -1055,6 +1055,16 @@ struct ProfilePackage {
     data: String,
 }
 
+/// 配置包的扩展名：当前只有 `.tlmobile`（加密单文件，手机与电脑共用同一种包）。
+///
+/// 仍由前端传参而不是写死：以后加别的包格式不必再改 Rust。
+/// 这个值来自 WebView，仍要收敛：它会被拼进文件过滤项，不该带分隔符或通配符。
+fn package_extension(raw: Option<&str>) -> String {
+    raw.map(|value| value.trim().trim_start_matches('.').to_ascii_lowercase())
+        .filter(|value| !value.is_empty() && value.chars().all(|c| c.is_ascii_alphanumeric()))
+        .unwrap_or_else(|| "threadline".to_string())
+}
+
 /// 导出配置包：弹**系统保存对话框**，返回用户最终选的路径（取消为 `None`）。
 ///
 /// 不能用 WebView 的 `<a download>`：那条路在 Tauri 里是静默下载，文件落进默认下载
@@ -1063,17 +1073,19 @@ struct ProfilePackage {
 async fn save_profile_package(
     bytes_base64: String,
     default_name: String,
+    extension: Option<String>,
 ) -> Result<Option<String>, String> {
     use base64::Engine;
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(bytes_base64.as_bytes())
         .map_err(|e| format!("数据损坏：{e}"))?;
+    let extension = package_extension(extension.as_deref());
 
     tauri::async_runtime::spawn_blocking(move || {
         let picked = rfd::FileDialog::new()
             .set_title("导出配置")
             .set_file_name(&default_name)
-            .add_filter("Threadline 配置", &["threadline"])
+            .add_filter("Threadline 配置", &[extension.as_str()])
             .save_file();
         let Some(path) = picked else {
             return Ok::<Option<String>, String>(None);
@@ -1087,12 +1099,13 @@ async fn save_profile_package(
 
 /// 导入配置包：弹**系统打开对话框**，读回文件名与内容（取消为 `None`）。
 #[tauri::command]
-async fn open_profile_package() -> Result<Option<ProfilePackage>, String> {
+async fn open_profile_package(extension: Option<String>) -> Result<Option<ProfilePackage>, String> {
     use base64::Engine;
+    let extension = package_extension(extension.as_deref());
     tauri::async_runtime::spawn_blocking(move || {
         let picked = rfd::FileDialog::new()
             .set_title("导入配置")
-            .add_filter("Threadline 配置", &["threadline"])
+            .add_filter("Threadline 配置", &[extension.as_str()])
             .pick_file();
         let Some(path) = picked else {
             return Ok::<Option<ProfilePackage>, String>(None);
@@ -1106,7 +1119,7 @@ async fn open_profile_package() -> Result<Option<ProfilePackage>, String> {
         let name = path
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_else(|| "config.threadline".to_string());
+            .unwrap_or_else(|| format!("config.{extension}"));
         Ok(Some(ProfilePackage {
             name,
             data: base64::engine::general_purpose::STANDARD.encode(&bytes),

@@ -2,8 +2,7 @@
 import { nextTick, onUnmounted, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { gatewayApi, hostsApi } from '../api';
-import ProfileExportDialog from '../components/ProfileExportDialog.vue';
-import ProfileImportDialog from '../components/ProfileImportDialog.vue';
+import MigrationPanel from '../components/MigrationPanel.vue';
 import {
   exportGatewayCa,
   gatewayCaTrust,
@@ -267,9 +266,6 @@ watch(
 
 const orderOpen = ref(false);
 const orderSaving = ref(false);
-/** 导入导出各自一个弹窗：两个流程的确认逻辑完全不同，合在一个里会很乱。 */
-const exportOpen = ref(false);
-const importOpen = ref(false);
 /** 弹窗里的本地顺序（id 数组）：拖动时改它，点保存才写回。 */
 const order = ref<string[]>([]);
 const listRef = ref<HTMLElement | null>(null);
@@ -688,21 +684,13 @@ async function toggle(enabled: boolean) {
         调整顺序
       </button>
     </div>
-    <div class="service-row">
-      <span class="hint" style="margin: 0">导出可分享的配置包（不含密码/私钥）</span>
-      <button class="btn" :disabled="!servers.servers.length" @click="exportOpen = true">
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v8M5 8l3 3 3-3"/><path d="M3.5 13h9"/></svg>
-        导出配置
-      </button>
-    </div>
-    <div class="service-row">
-      <span class="hint" style="margin: 0">从别人的配置包导入（导入后需自填密码）</span>
-      <button class="btn" @click="importOpen = true">
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 10V2M5 5l3-3 3 3"/><path d="M3.5 13h9"/></svg>
-        导入配置
-      </button>
-    </div>
+    <!--
+      导入 / 导出只剩「配置迁移」那一处：旧的 `.threadline`（明文 zip、不带凭据）
+      与新面板的 `.tlmobile` 讲的是同一件事，两个入口并存只会让人不知道该点哪个。
+    -->
   </div>
+
+  <MigrationPanel />
 
   <el-dialog v-model="orderOpen" title="调整隧道顺序" width="440px">
     <p class="hint" style="margin-top: 0">
@@ -882,9 +870,6 @@ async function toggle(enabled: boolean) {
       它和上面的「开机自启」是两件事：这里只管当前这一次。
     </p>
   </div>
-
-  <ProfileExportDialog v-model="exportOpen" />
-  <ProfileImportDialog v-model="importOpen" />
 
   <div class="panel">
     <h3 class="panel-title">开机自启</h3>

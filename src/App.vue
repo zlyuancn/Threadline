@@ -818,38 +818,42 @@ onUnmounted(() => {
         <kbd v-for="key in hotkey.keys" :key="key">{{ key }}</kbd>
       </div>
 
-      <!--
-        网络位置（内网 / 外网）：全局两态，位置存本地偏好。
-        切换会断开会话并按新入口重连在跑的隧道，所以忙碌时置灰。
-      -->
-      <button
-        class="rail-locate"
-        :class="{ 'is-wan': prefs.endpointMode === 'wan', 'is-busy': endpointBusy }"
-        :disabled="endpointBusy"
-        :title="
-          prefs.endpointMode === 'wan'
-            ? '当前按「外网」入口连接（frp / 端口映射地址），点一下切回内网'
-            : '当前按「内网」入口连接（局域网地址），点一下切到外网'
-        "
-        role="switch"
-        :aria-checked="prefs.endpointMode === 'wan'"
-        aria-label="网络位置"
-        @click="toggleEndpointMode"
-      >
-        <span class="loc-side" :class="{ 'is-on': prefs.endpointMode === 'lan' }">内网</span>
-        <span class="loc-track" aria-hidden="true"><span class="loc-knob" /></span>
-        <span class="loc-side" :class="{ 'is-on': prefs.endpointMode === 'wan' }">外网</span>
-      </button>
-
       <!-- 设置类入口放底部，不再和隧道抢位置 -->
       <!-- 竖排 tab：一行一个入口，不再挤成两个按钮 -->
       <nav class="rail-tabs">
         <button class="rail-tab" :class="{ 'is-active': tab === 'apps' }" @click="tab = 'apps'">
           应用
         </button>
-        <button class="rail-tab" :class="{ 'is-active': tab === 'all' }" @click="tab = 'all'">
-          所有转发
-        </button>
+
+        <!--
+          网络位置（内网 / 外网）挂在「所有转发」行尾：它回答的是「这些转发按哪条入口连」，
+          和这一屏是同一件事，不该另起一行占位。全局两态，位置存本地偏好；
+          切换会断开会话并按新入口重连在跑的隧道，所以忙碌时置灰。
+          只有开关本身可点，行内其它区域仍是导航，避免点导航时误切网络位置。
+        -->
+        <div class="rail-tab-row">
+          <button class="rail-tab" :class="{ 'is-active': tab === 'all' }" @click="tab = 'all'">
+            所有转发
+          </button>
+          <button
+            class="rail-locate"
+            :class="{ 'is-wan': prefs.endpointMode === 'wan', 'is-busy': endpointBusy }"
+            :disabled="endpointBusy"
+            :title="
+              prefs.endpointMode === 'wan'
+                ? '当前按「外网」入口连接（frp / 端口映射地址），点一下切回内网'
+                : '当前按「内网」入口连接（局域网地址），点一下切到外网'
+            "
+            role="switch"
+            :aria-checked="prefs.endpointMode === 'wan'"
+            aria-label="网络位置"
+            @click="toggleEndpointMode"
+          >
+            <span class="loc-side" :class="{ 'is-on': prefs.endpointMode === 'lan' }">内网</span>
+            <span class="loc-track" aria-hidden="true"><span class="loc-knob" /></span>
+            <span class="loc-side" :class="{ 'is-on': prefs.endpointMode === 'wan' }">外网</span>
+          </button>
+        </div>
         <button class="rail-tab" :class="{ 'is-active': tab === 'logs' }" @click="tab = 'logs'">
           日志
         </button>

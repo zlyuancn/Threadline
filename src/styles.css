@@ -867,19 +867,37 @@ body,
   height: 14px;
 }
 
-/* 网络位置（内网 ⇄ 外网）：整行可点，轨道比会话开关小一号、开时用紫，避免两个开关混淆 */
+/* 「所有转发」这一行：文字在左，网络位置开关挂在行尾（回答的是同一件事） */
+.rail-tab-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.rail-tab-row .rail-tab {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.rail-tab-row .rail-locate {
+  margin-right: 6px;
+}
+
+/* 网络位置（内网 ⇄ 外网）：整块可点，轨道比会话开关小一号、开时用紫，避免两个开关混淆 */
 .rail-locate {
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin: 2px 0 4px;
-  padding: 6px 8px;
+  gap: 5px;
+  flex: none;
+  margin: 0;
+  padding: 4px 6px;
   border: none;
   border-radius: 8px;
   background: transparent;
   color: var(--text-3);
   font-family: inherit;
   font-size: 11px;
+  white-space: nowrap;
   cursor: pointer;
   transition:
     background 130ms ease,
@@ -959,7 +977,7 @@ kbd {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  margin: 4px 0 6px;
+  margin: 8px 0 6px;
 }
 
 .rail-tab {

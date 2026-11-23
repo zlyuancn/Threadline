@@ -1538,7 +1538,7 @@ pub struct ProfileServer {
     pub name: String,
     pub host: String,
     pub port: u16,
-    /// 双入口随包走：手机端要靠它区分内网 / 外网。老包没有这个字段 = 空。
+    /// 双入口随包走：导入端要靠它区分内网 / 外网。老包没有这个字段 = 空。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub endpoints: Vec<ServerEndpoint>,
     #[serde(default)]

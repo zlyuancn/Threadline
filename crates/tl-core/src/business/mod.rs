@@ -7,8 +7,10 @@
 pub mod admin;
 pub mod gateway;
 pub mod hosts_sync;
+pub mod mobile_export;
 pub mod mobile_import;
 pub mod profile;
+pub mod share_lan;
 pub mod tunnel_runner;
 
 use std::path::{Path, PathBuf};
@@ -43,13 +45,15 @@ pub struct Services {
     pub runner: Arc<TunnelRunner>,
     pub hosts: Arc<HostsSyncService>,
     pub gateway: Arc<GatewayService>,
+    /// 局域网临时分享：只在「分享配置到局域网」窗口活着时持有一个监听器。
+    pub share: share_lan::ShareLan,
     /// `/events` 的唯一来源：隧道变更、hosts 同步结果都从这里敲。
     changes: broadcast::Sender<()>,
 }
 
 /// 隧道自建登录材料的内部命名（用户看不到）。
 ///
-/// 手机配置包落地时也用它：凭据在手机上同样不是独立实体，只跟着服务器走。
+/// 配置包落地时也用它：凭据在导入端同样不是独立实体，只跟着服务器走。
 pub(crate) fn inline_credential_name(server_name: &str) -> String {
     format!("__inline_{server_name}")
 }
@@ -373,6 +377,7 @@ impl Services {
             runner,
             hosts,
             gateway: Arc::new(gateway_service),
+            share: share_lan::ShareLan::default(),
             changes,
         })
     }
@@ -810,9 +815,9 @@ impl Services {
         Ok(result)
     }
 
-    /// 手机配置包：解密之后的差异预览（只读，不落盘）。
+    /// 配置包：解密之后的差异预览（只读，不落盘）。
     ///
-    /// 手机端只有这一条配置入口，所以「先看差异再确认」不是可选项——
+    /// 配置入口只有这一条，所以「先看差异再确认」不是可选项——
     /// 覆盖不可撤销，用户必须在落盘前知道会动哪几台。
     pub fn mobile_preview(
         &self,
@@ -821,12 +826,53 @@ impl Services {
         mobile_import::preview(self, doc)
     }
 
-    /// 手机配置包：按作用域替换落盘（`server_id` 相同即整体覆盖）。
+    /// 配置包：按作用域替换落盘（`server_id` 相同即整体覆盖）。
     pub async fn mobile_apply(
         self: &Arc<Self>,
         doc: tl_protocol::bundle::BundleDocument,
     ) -> Result<tl_protocol::bundle::BundleApplyResult> {
         mobile_import::apply(self, doc).await
+    }
+
+    /// 配置包：出包。导出到文件与分享到局域网走同一条路径。
+    pub fn export_mobile(
+        &self,
+        req: tl_protocol::bundle::MobileExportRequest,
+    ) -> Result<tl_protocol::bundle::MobileExportResult> {
+        mobile_export::export(self, req)
+    }
+
+    /// 手机配置包：解密（预览与落盘各调一次，中间不缓存明文）。
+    pub fn open_mobile(
+        &self,
+        req: &tl_protocol::bundle::MobileBundleRequest,
+    ) -> Result<tl_protocol::bundle::BundleDocument> {
+        mobile_import::open(req)
+    }
+
+    /// 从对方给的局域网地址取包。判据（私网 / 超时 / 体积 / 类型）全在核心。
+    pub async fn fetch_mobile(
+        &self,
+        req: tl_protocol::bundle::MobileFetchRequest,
+    ) -> Result<tl_protocol::bundle::MobileFetchResult> {
+        share_lan::fetch(&req.address).await
+    }
+
+    /// 开始 / 重新生成一次局域网分享（同一个动作：都先收掉旧会话）。
+    pub async fn share_start(
+        &self,
+        include_credentials: bool,
+    ) -> Result<tl_protocol::bundle::ShareStatus> {
+        self.share.start(self, include_credentials).await
+    }
+
+    pub fn share_status(&self) -> tl_protocol::bundle::ShareStatus {
+        self.share.status()
+    }
+
+    /// 关窗即停：前端关闭分享对话框时调用，端口随监听器释放。
+    pub fn share_stop(&self) {
+        self.share.stop();
     }
 }
 

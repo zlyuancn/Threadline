@@ -2,6 +2,79 @@
 
 > 只增不改。收口时从 `TODO.md` 整条搬入，带完成日期、门禁结果与详情指针。
 
+## 2026-11-23 配置迁移：文案不再限定「只给手机」
+
+- **起因**：用户指出「导出配置到文件」的说明写成「导出一个供手机导入的加密文件」——
+  `.tlmobile` 在电脑之间搬家时同样用，包本身不区分收件人。
+- **改动**：面板与四个对话框的说明统一为「另一台设备（手机或电脑）」；二维码相关文案拆成
+  「手机扫码 / 电脑直接复制口令」两句，不再让桌面用户以为自己必须扫码；预览页的「手机上已有的」改「本机已有的」。
+- **文件名与对话框**：建议文件名 `2026-11-23-配置.tlmobile`（原「手机」），系统保存 / 打开对话框标题统一为
+  「导出配置 / 导入配置」，过滤项「Threadline 配置」（去掉按扩展名分支）。
+- **错误消息**：核心 `BundleError::NotMobileBundle` 与 `/mobile/fetch` 的校验消息
+  「这不是手机配置文件」→「这不是 Threadline 配置文件」，前端预检、`TESTPLAN` A-23、设计文档错误态表同步。
+- **门禁**：`verify.ps1` GREEN；真核心冒烟 `/mobile/export` 返回 `2026-11-23-配置.tlmobile`，
+  拿 zip 字节灌 `/mobile/preview` 返回「这不是 Threadline 配置文件」。
+
+## 2026-11-23 设置页：旧的 `.threadline` 导入 / 导出入口下线
+
+- **起因**：用户指出设置页同时有「隧道管理 → 导出配置 / 导入配置」和「配置迁移」，两处讲的是同一件事。
+- **改动**：设置页移除那两行与两个弹窗；删除随之无人引用的 `ProfileExportDialog.vue`、`ProfileImportDialog.vue`、
+  `models/profile.ts`（含测试）、`models/preferences.ts`（含测试）、`api/profile.ts`。
+  本机偏好（主题 / 热键 / 两个界面开关）曾随旧包走，`.tlmobile` 不携带它们——桌面偏好回到纯本地。
+- **旧包兼容**：「从文件导入」先认魔数再要口令——`PK` → 「旧版 `.threadline` 桌面配置包，请在对方电脑用新版本
+  重新导出」；非 `TLMB` → 「这不是手机配置文件」。避免用户输完 32 位口令才被告知打不开。
+- **保留**：核心 `POST /profile/plan`、`/profile/import` 与协议类型未删（无 UI 消费者，留给脚本或将来复用）；
+  `fflate` 依赖随之无人使用，暂留以免动 lockfile。
+- **门禁**：`pnpm build` 通过、`vitest` 179（−27：`profile` 16 + `preferences` 11）、`msocheck` 通过。
+
+## 2026-11-23 桌面侧栏：网络位置开关归位 + 切换超时放宽
+
+- **归位**：`内网 ⇄ 外网` 原先独立占一行（「快速呼出」下面），用户要求挂在「所有转发」行尾。
+  改为 `.rail-tab-row` 行内布局：导航文字在左、开关靠右；**只有开关自身可点**，行内其它区域仍是导航，
+  避免点导航时误切网络位置（整行可点在独立按钮上成立，塞进导航行就不再成立）。
+- **撞到的坑**：切位置时 3 条在跑的隧道要逐台重建会话，实测约 10 s，`http.put` 默认 15 s 被掐断，
+  界面报「核心不可达或跨源被拦」——**实际已经切成功了**。新增 `http.putSlow`（默认 40 s）供
+  `serversApi.setEndpointMode` 使用；普通 PUT 的超时不动。
+- **验证**：`pnpm build` 通过、vitest 206 全绿；重启应用实机确认两态下开关都完整显示不被挤压，
+  切内网耗时 10 s 且无报错横幅。
+
+## 2026-11-23 安卓端 A1.6：桌面端「配置迁移」（4 个动作 + 加密导出 + 临时分享服务）
+
+- **结果**：设置页新增「配置迁移」面板，四个平铺动作：从文件导入 / 从局域网地址导入 / 导出到文件 /
+  分享到局域网。两条出包通道（文件、局域网）产出**同一种** `.tlmobile`，口令与格式只有一份实现，
+  不存在「A 通道能解、B 通道解不开」。
+- **核心端点**：`POST /mobile/export`、`/mobile/fetch`、`/mobile/preview`、`/mobile/apply`、
+  `GET|POST|DELETE /mobile/share`。预览与落盘各解密一次（Argon2id 约 0.2 s），**中间不缓存明文**。
+- **口令**：`foundation::bundle::generate_passphrase`——20 字节系统随机 → 32 位 base32（160 bit），
+  与密文出自同一次调用。界面按 4 字符一组展示；`normalize_passphrase` 认带连字符/小写的输入。
+- **分享服务**（`business/share_lan.rs`）：绑**私网地址 + 随机端口**（不监听 `0.0.0.0`），
+  16 字节 hex 一次性 token；地址态不吐口令，被取走一次后 404 且相位切口令态；
+  「重新生成」换 token + 新口令（旧会话代数 +1 立刻失效）；`DELETE` 关窗即停、端口释放；
+  前端 1 秒轮询相位，5 分钟无操作自动关窗。
+- **取包**：`POST /mobile/fetch` 由核心代取。判据集中在 `foundation/net_local` + `foundation/http_get`：
+  只认 `http://` + 私网 IPv4、5 秒超时、4 MB 上限、只收 `application/octet-stream`、校验 `TLMB` 魔数。
+- **前端**：`api/mobile.ts`；`models/migration.ts`（口令分组/归一化、base64 互转，口径同核心）；
+  `models/qr.ts` + `QrCode.vue`；`MigrationPanel` / `ExportMobileDialog` / `ImportMobileDialog` /
+  `ImportPreviewDialog` / `ShareLanDialog`。Tauri 两条对话框命令加可选 `extension`
+  （`.threadline` / `.tlmobile`），默认行为不变。
+- **拍板记录（两处计划外决定）**：
+  1. **取包放核心**，不让 WebView 直连对方地址：页面源是 `tauri.localhost`，请求局域网 IP 会被 CORS 拦；
+     放在核心也把「私网 / 超时 / 体积 / 类型」四条判据收成一处。
+  2. **二维码不新增 npm 依赖**：本机 `node_modules` 是 pnpm 10 装的（`layoutVersion 5`），
+     当前 pnpm 9.15 因 `virtual-store-dir-max-length` 拒绝增量安装，为一个二维码重建整棵依赖树不划算。
+     改为 vendored `qrcode-generator` 1.4.4（MIT，`src/vendor/qrcode.ts`，只把尾部 UMD 换成 ESM 导出），
+     M 级纠错（地址 v5 = 33×33，口令 v3），并用上游真实输出做参照矩阵锁住它。
+- **门禁**：`scripts/verify.ps1` **Local gate GREEN**——fmt（含 `src-tauri`）/ clippy `-D warnings` / 核心 318 /
+  门面 18 + 26 / 前端 206（+14：口令归一化、二维码参照矩阵）/ `pnpm build` / msocheck 全通过。
+- **端到端冒烟（2026-11-23，真核心 + 真 HTTP，脚本 `tmp/scripts/verify-a16*.ps1`）**：
+  导出得 3 台服务器 / 32 条服务 / 3 条凭据、base64 2936 字符、口令 32 位；用同包回灌预览
+  `replaced=3 / added=0 / kept=0`、`disconnects=2` 正确；错口令返回「口令不对，或文件已损坏」；
+  分享起在 `http://192.168.28.213:<随机端口>/s/<32hex>` 且 `passphrase` 为 `null`；未带 token 的 GET 返回
+  200 + `application/octet-stream` + `TLMB` 魔数（1606 字节）；**用取到的包 + 界面上的口令再走一次 preview 解密成功**；
+  同一地址第二次 GET 404；相位切 `passphrase`；`DELETE` 后 `Get-NetTCPConnection` 该端口 0 监听。
+- **未做**：真机联调（文件通道可先验；局域网分享要手机端扫码组件，属 A1.5 扫码通道，外网不可达阻塞）。
+  验收项见 `TESTPLAN.md` 第十一节 G-01…G-09。
+
 ## 2026-11-23 安卓端 A1.5：导入通道（文件 + 口令 + 预览确认）
 
 - **结果**：手机端有了**唯一一条配置入口**——选 `.tlmobile` 文件 → 输 32 位口令 → 核心解密并算差异 →

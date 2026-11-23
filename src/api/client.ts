@@ -168,6 +168,14 @@ export const http = {
   post: <T>(path: string, body?: unknown, allowStatus?: number[]) =>
     request<T>('POST', path, body, false, allowStatus),
   put: <T>(path: string, body?: unknown) => request<T>('PUT', path, body),
+  /**
+   * 慢切换：默认 40s。
+   *
+   * 切「内网 / 外网」会断开并按新入口重建所有在跑的会话——那是 SSH 握手，
+   * 不是本地回环的毫秒级。15s 会把「已经切成功了」报成「核心不可达或跨源被拦」。
+   */
+  putSlow: <T>(path: string, body?: unknown, timeoutMs = 40_000) =>
+    request<T>('PUT', path, body, false, [], timeoutMs),
   patch: <T>(path: string, body?: unknown) => request<T>('PATCH', path, body),
   del: <T>(path: string) => request<T>('DELETE', path),
   /**

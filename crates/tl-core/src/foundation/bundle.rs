@@ -1,4 +1,4 @@
-//! 手机配置包（`.tlmobile`）的字节级格式与对称加密。
+//! 配置包（`.tlmobile`）的字节级格式与对称加密。
 //!
 //! 归属：**底座**。拥有：包体布局（magic / 版本 / salt / nonce / 密文）、口令派生
 //! （Argon2id，固定参数）、AES-256-GCM 认证加密、gzip 压缩与解压上限、口令规范化。
@@ -7,7 +7,7 @@
 //! 允许调用：`argon2` / `aes-gcm` / `flate2` / `getrandom` / `tl-protocol` 的包契约。
 //!
 //! 参数固定、不接受调用方传入：两条通道（局域网分享 / 文件导出）与两台设备
-//! （桌面导出 / 手机导入）必须用同一套，否则「A 能解、B 解不开」。改参数等于换格式，升版本号。
+//! （桌面导出 / 手机或另一台电脑导入）必须用同一套，否则「A 能解、B 解不开」。改参数等于换格式，升版本号。
 //!
 //! 错误分类只有四种，其中**口令错与内容被改动合并为 [`BundleError::AuthFailed`]**：
 //! GCM 的认证标签只能回答「这组密钥+密文不成立」，密码学上分不开是口令错还是有人改了
@@ -48,7 +48,7 @@ const MAX_PLAINTEXT_BYTES: usize = 8 * 1024 * 1024;
 /// 包体错误。**没有**「口令错」与「被改动」两个分支——见模块注释。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BundleError {
-    /// magic 不符：不是手机配置包。
+    /// magic 不符：不是配置包。
     NotMobileBundle,
     /// 包体版本比本机支持的更新。界面文案要说「请先升级」，不要说「文件损坏」。
     UnsupportedVersion(u8),
@@ -61,7 +61,7 @@ pub enum BundleError {
 impl fmt::Display for BundleError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            BundleError::NotMobileBundle => write!(f, "这不是手机配置文件"),
+            BundleError::NotMobileBundle => write!(f, "这不是 Threadline 配置文件"),
             BundleError::UnsupportedVersion(v) => {
                 write!(f, "这个文件来自更新的版本（v{v}），请先升级客户端")
             }
@@ -72,6 +72,43 @@ impl fmt::Display for BundleError {
 }
 
 impl std::error::Error for BundleError {}
+
+/// 口令长度（字符）。32 个 base32 字符 = 160 bit：在这个长度上穷举不可行。
+pub const PASSPHRASE_LEN: usize = 32;
+
+/// base32 字母表（RFC 4648，无填充）：只含大写字母与 2–7，避开 `0/O`、`1/I` 这类肉眼陷阱。
+const BASE32_ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+
+/// 生成一个 32 字符 base32 口令（160 bit 随机）。
+///
+/// **由核心生成而不是前端**：口令与密文必须出自同一次调用（前端再随机一个，
+/// 就会出现"口令对不上刚封好的包"）。两条通道（文件 / 局域网）用同一个函数。
+pub fn generate_passphrase() -> Result<String, BundleError> {
+    // 160 bit = 20 字节，正好整除成 32 个 base32 字符（无填充位）。
+    let mut raw = [0u8; 20];
+    random_bytes(&mut raw)?;
+    Ok(base32_encode(&raw))
+}
+
+fn base32_encode(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 8 / 5);
+    let mut buffer: u32 = 0;
+    let mut bits: u32 = 0;
+    for &byte in bytes {
+        buffer = (buffer << 8) | u32::from(byte);
+        bits += 8;
+        while bits >= 5 {
+            bits -= 5;
+            let index = ((buffer >> bits) & 0x1f) as usize;
+            out.push(BASE32_ALPHABET[index] as char);
+        }
+    }
+    if bits > 0 {
+        let index = ((buffer << (5 - bits)) & 0x1f) as usize;
+        out.push(BASE32_ALPHABET[index] as char);
+    }
+    out
+}
 
 /// 口令规范化：**两端口径必须一致**。
 ///
@@ -139,7 +176,7 @@ pub fn seal(document: &BundleDocument, passphrase: &str) -> Result<Vec<u8>, Bund
 /// 解密 `.tlmobile` 字节。任何一步不成立都返回错误，**不返回半成品**。
 pub fn open(bytes: &[u8], passphrase: &str) -> Result<BundleDocument, BundleError> {
     // 先回答「是不是我们的包」，再说「这个包完整不完整」：
-    // 用户选错文件时要听到「这不是手机配置文件」，而不是「文件已损坏」。
+    // 用户选错文件时要听到「这不是 Threadline 配置文件」，而不是「文件已损坏」。
     if bytes.len() < 4 {
         return Err(BundleError::Corrupted);
     }
@@ -318,5 +355,35 @@ mod tests {
                 "截断到 {cut} 字节时应报损坏"
             );
         }
+    }
+
+    /// 口令格式是两端口径的一部分：32 个 base32 字符，且每次都不一样。
+    #[test]
+    fn generated_passphrase_is_32_base32_chars_and_unique() {
+        let a = generate_passphrase().expect("passphrase");
+        let b = generate_passphrase().expect("passphrase");
+        assert_eq!(a.len(), PASSPHRASE_LEN);
+        assert_eq!(a.chars().count(), PASSPHRASE_LEN, "必须全是 ASCII 字符");
+        assert!(
+            a.bytes().all(|c| BASE32_ALPHABET.contains(&c)),
+            "只允许 RFC 4648 字母表：{a}"
+        );
+        assert_ne!(a, b, "两次生成撞车说明随机源有问题");
+    }
+
+    /// 界面按 4 字符一组展示（带连字符），用户粘回来必须解得开。
+    #[test]
+    fn grouped_passphrase_still_opens_the_bundle() {
+        let passphrase = generate_passphrase().expect("passphrase");
+        let grouped: Vec<String> = passphrase
+            .as_bytes()
+            .chunks(4)
+            .map(|chunk| String::from_utf8_lossy(chunk).to_string())
+            .collect();
+        let grouped = grouped.join("-").to_lowercase();
+
+        let bytes = seal(&sample(), &passphrase).expect("seal");
+        let opened = open(&bytes, &grouped).expect("分组 + 小写也必须能解");
+        assert_eq!(opened.servers[0].id, "srv_home");
     }
 }

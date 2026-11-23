@@ -930,6 +930,79 @@ export interface ServerOverview {
   degraded: string[];
 }
 
+/* ───────────── 配置迁移（配置包 .tlmobile）───────────── */
+
+/**
+ * 出包结果。`passphrase` 只在这一次响应里出现——核心不落盘、不再回显。
+ * 界面要么立刻给用户看（导出后点「显示口令」），要么就再也拿不到。
+ */
+export interface MobileExportResult {
+  /** `.tlmobile` 字节（base64），前端只负责写进用户选的文件。 */
+  data_base64: string;
+  /** 32 字符 base32 口令（未分组）。 */
+  passphrase: string;
+  /** 建议文件名，如 `2026-11-23-配置.tlmobile`。 */
+  file_name: string;
+  servers: number;
+  forwards: number;
+  credentials: number;
+}
+
+/** 预览与落盘共用：同一份密文 + 口令，核心解两次（中间不缓存明文）。 */
+export interface MobileBundleRequest {
+  data_base64: string;
+  passphrase: string;
+}
+
+export interface MobileFetchResult {
+  data_base64: string;
+  bytes: number;
+}
+
+/** 解密后的差异。**预览不落盘**，确认后才调 apply。 */
+export interface BundlePreview {
+  generated_at: string;
+  app_version: string;
+  added: string[];
+  replaced: string[];
+  kept: string[];
+  /** 覆盖时会被断开重连的服务器（当前连着会话或有服务在跑）。 */
+  disconnects: string[];
+  credentials: number;
+}
+
+export interface BundleRename {
+  from: string;
+  to: string;
+}
+
+export interface BundleApplyResult {
+  added: number;
+  replaced: number;
+  kept: number;
+  credentials: number;
+  renamed: BundleRename[];
+}
+
+/** 与核心 `SharePhase` 一一对应。 */
+export type SharePhase = 'idle' | 'address' | 'passphrase';
+
+/**
+ * 局域网分享的当前状态。
+ *
+ * 地址态 `passphrase` 恒为 `null`、地址有值；口令态反过来——两段式是这套流程的安全边界，
+ * 界面不要试图在地址态把口令「先拿出来备用」。
+ */
+export interface ShareStatus {
+  active: boolean;
+  phase: SharePhase;
+  address: string;
+  passphrase: string | null;
+  servers: number;
+  forwards: number;
+  credentials: number;
+}
+
 export interface ApiError {
   code: string;
   message: string;
