@@ -51,6 +51,15 @@ export interface ServerEnabledResult {
   affected_forwards: number;
 }
 
+/** 一条入口属于哪种网络位置；判定只认它，界面文案由前端映射。 */
+export type EndpointKind = 'lan' | 'wan';
+
+export interface ServerEndpoint {
+  kind: EndpointKind;
+  host: string;
+  port: number;
+}
+
 export interface ServerDto {
   id: string;
   name: string;
@@ -62,6 +71,13 @@ export interface ServerDto {
   kind?: 'ssh' | 'local';
   host: string;
   port: number;
+  /**
+   * 双入口（内网 / 外网）。
+   *
+   * 空 = 唯一入口就是 `host:port`，两种网络位置都用它（旧配置零迁移）；
+   * 非空 = 按当前网络位置精确匹配，`host`/`port` 只作展示兜底。
+   */
+  endpoints?: ServerEndpoint[];
   // 登录用户不单独存：唯一来源是凭据的 username。
   credential_id?: string;
   /** 登录用户名（隧道自带，不再有独立凭据）。 */
@@ -91,6 +107,7 @@ export interface CreateServerRequest {
   name: string;
   host: string;
   port: number;
+  endpoints?: ServerEndpoint[];
   enabled?: boolean;
   username: string;
   kind?: CredentialKind;
@@ -106,6 +123,8 @@ export interface PatchServerRequest {
   name?: string;
   host?: string;
   port?: number;
+  /** 整组替换；`[]` = 清空入口，回到「只用 host:port」。 */
+  endpoints?: ServerEndpoint[];
   credential_id?: string;
   keepalive_secs?: number;
   enabled?: boolean;
@@ -481,6 +500,8 @@ export interface ProfileImportServer {
   name: string;
   host: string;
   port: number;
+  /** 双入口；空 = 包没带，落地后只用 `host:port`。 */
+  endpoints?: ServerEndpoint[];
   username: string;
   credential_kind: CredentialKind;
   keepalive_secs?: number;

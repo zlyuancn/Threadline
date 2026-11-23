@@ -88,6 +88,27 @@ describe('buildProfile', () => {
     expect(built.document.servers.map((s) => s.id)).toEqual(['srv_a']);
   });
 
+  it('carries dual endpoints and omits them when empty', () => {
+    // 手机端要靠它区分内网 / 外网；空入口不写字段，老包结构保持不变。
+    const withEndpoints: ServerDto = {
+      ...servers[0],
+      endpoints: [
+        { kind: 'lan', host: '192.168.28.213', port: 22 },
+        { kind: 'wan', host: '203.0.113.7', port: 30222 },
+      ],
+    };
+    const built = buildProfile({
+      servers: [withEndpoints, servers[1]],
+      forwards,
+      serverIds: ['srv_a', 'srv_b'],
+      forwardIds: [],
+      includeIcons: true,
+      includeFingerprint: true,
+    });
+    expect(built.document.servers[0].endpoints).toEqual(withEndpoints.endpoints);
+    expect(built.document.servers[1]).not.toHaveProperty('endpoints');
+  });
+
   it('brings the whole server when the server is selected', () => {
     const built = buildProfile({
       servers,

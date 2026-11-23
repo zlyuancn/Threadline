@@ -1100,6 +1100,7 @@ mod tests {
                 name: "web-01".into(),
                 host: "192.0.2.90".into(),
                 port: 22,
+                endpoints: Vec::new(),
                 credential_id: cred.id,
                 username: "root".into(),
                 kind: None,

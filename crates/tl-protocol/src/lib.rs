@@ -218,6 +218,35 @@ pub struct AutostartResult {
 
 // ─────────────────────── 服务器 ───────────────────────
 
+/// 一条入口属于哪种**网络位置**。
+///
+/// 机器判断只认 `kind`，界面文案由客户端自己决定（`Lan` →「内网」、`Wan` →「外网」）。
+/// **不设任何字符串 label**：一旦让用户填名字，判定逻辑迟早会跟着名字走。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EndpointKind {
+    /// 局域网：同一网段内直连（家里 WiFi 下的 `192.168.x.x`）。
+    #[default]
+    Lan,
+    /// 公网：经 frp / 端口映射暴露出去的地址。
+    Wan,
+}
+
+impl EndpointKind {
+    /// 两个位置的全集，顺序即界面顺序（`内网 ⇄ 外网`）。
+    pub const ALL: [EndpointKind; 2] = [EndpointKind::Lan, EndpointKind::Wan];
+}
+
+/// 同一台服务器的一条入口。
+///
+/// 主机密钥指纹属于 sshd、不属于入口：两条入口应得到同一个指纹。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServerEndpoint {
+    pub kind: EndpointKind,
+    pub host: String,
+    pub port: u16,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServerDto {
     pub id: String,
@@ -227,6 +256,12 @@ pub struct ServerDto {
     pub kind: ServerKind,
     pub host: String,
     pub port: u16,
+    /// 双入口（内网 / 外网）。
+    ///
+    /// - 空 = 唯一入口就是上面的 `host:port`，**两种网络位置都用它**（旧配置零迁移）；
+    /// - 非空 = 按客户端当前的网络位置精确匹配，此时 `host`/`port` 只作展示兜底。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub endpoints: Vec<ServerEndpoint>,
     /// 内部引用：登录材料由隧道自己创建并持有，界面上不再有「凭据」这一层。
     #[serde(default)]
     pub credential_id: String,
@@ -280,6 +315,9 @@ pub struct CreateServerRequest {
     pub name: String,
     pub host: String,
     pub port: u16,
+    /// 双入口；空 = 只用 `host:port`。
+    #[serde(default)]
+    pub endpoints: Vec<ServerEndpoint>,
     /// 已有凭据（内部用；新界面不再传）。
     #[serde(default)]
     pub credential_id: String,
@@ -320,6 +358,9 @@ pub struct PatchServerRequest {
     pub host: Option<String>,
     #[serde(default)]
     pub port: Option<u16>,
+    /// 整组替换；`Some(vec![])` = 清空入口，回到「只用 `host:port`」。
+    #[serde(default)]
+    pub endpoints: Option<Vec<ServerEndpoint>>,
     #[serde(default)]
     pub credential_id: Option<String>,
     #[serde(default)]
@@ -1469,6 +1510,9 @@ pub struct ProfileServer {
     pub name: String,
     pub host: String,
     pub port: u16,
+    /// 双入口随包走：手机端要靠它区分内网 / 外网。老包没有这个字段 = 空。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub endpoints: Vec<ServerEndpoint>,
     #[serde(default)]
     pub username: String,
     #[serde(default = "default_credential_kind")]
@@ -1541,6 +1585,9 @@ pub struct ProfileImportServer {
     pub name: String,
     pub host: String,
     pub port: u16,
+    /// 双入口；空 = 包没带，落地后只用 `host:port`。
+    #[serde(default)]
+    pub endpoints: Vec<ServerEndpoint>,
     #[serde(default)]
     pub username: String,
     #[serde(default = "default_credential_kind")]
@@ -1999,6 +2046,18 @@ mod tests {
                 kind: ServerKind::Ssh,
                 host: "192.0.2.90".into(),
                 port: 22,
+                endpoints: vec![
+                    ServerEndpoint {
+                        kind: EndpointKind::Lan,
+                        host: "192.0.2.90".into(),
+                        port: 22,
+                    },
+                    ServerEndpoint {
+                        kind: EndpointKind::Wan,
+                        host: "203.0.113.7".into(),
+                        port: 30222,
+                    },
+                ],
                 credential_id: "cred_1".into(),
                 username: "root".into(),
                 credential_kind: CredentialKind::Password,
@@ -2036,6 +2095,7 @@ mod tests {
             kind: ServerKind::Ssh,
             host: "192.0.2.90".into(),
             port: 22,
+            endpoints: Vec::new(),
             credential_id: String::new(),
             username: "root".into(),
             credential_kind: CredentialKind::Password,
@@ -2047,6 +2107,31 @@ mod tests {
         };
         let text = serde_json::to_string(&dto).unwrap();
         assert!(text.contains("\"needs_credential\":true"), "{text}");
+    }
+
+    #[test]
+    fn servers_without_endpoints_stay_readable() {
+        // 旧配置（2026-11-23 之前）没有 `endpoints`：必须能读，且读出来是空。
+        let dto: ServerDto = serde_json::from_str(
+            r#"{"id":"srv_1","name":"web-01","kind":"ssh","host":"192.0.2.90","port":22,
+                "host_key_fingerprint":null,"keepalive_secs":30}"#,
+        )
+        .expect("老配置必须能读");
+        assert!(dto.endpoints.is_empty());
+
+        // 空入口不落盘也不下发：老字段保持原样，不给每台机器多一行 `"endpoints":[]`。
+        let text = serde_json::to_string(&dto).unwrap();
+        assert!(!text.contains("endpoints"), "{text}");
+
+        // 非空时按 kind 走 snake_case，顺序即保存顺序。
+        let dto: ServerDto = serde_json::from_str(
+            r#"{"id":"srv_1","name":"web-01","kind":"ssh","host":"192.0.2.90","port":22,
+                "endpoints":[{"kind":"wan","host":"203.0.113.7","port":30222}],
+                "host_key_fingerprint":null,"keepalive_secs":30}"#,
+        )
+        .expect("带入口的配置必须能读");
+        assert_eq!(dto.endpoints[0].kind, EndpointKind::Wan);
+        assert_eq!(dto.endpoints[0].port, 30222);
     }
 
     #[test]

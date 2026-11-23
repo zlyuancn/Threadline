@@ -177,6 +177,8 @@ function buildRequest(): ProfileImportRequest {
       name: names[`s:${index}`] ?? server.name,
       host: server.host,
       port: server.port,
+      // 双入口原样交给 Core：手机端导入时要靠它按网络位置选路
+      endpoints: server.endpoints ?? [],
       username: server.username,
       credential_kind: server.credential_kind,
       keepalive_secs: server.keepalive_secs,

@@ -1,9 +1,10 @@
 //! 服务器模型。
 //!
-//! **拥有**：`servers.json`（主机、端口、登录用户、凭据引用、已信任主机密钥指纹、keepalive），
-//! 以及**待确认**的主机密钥（内存态，不落盘）。判定规则：凭据引用必须存在、待确认指纹的接受/拒绝。
+//! **拥有**：`servers.json`（主机、端口、双入口、登录用户、凭据引用、已信任主机密钥指纹、keepalive），
+//! 「当前网络位置」（内存态，不落盘）以及**待确认**的主机密钥（内存态，不落盘）。
+//! 判定规则：凭据引用必须存在、待确认指纹的接受/拒绝、**按网络位置选入口**。
 //! **提供**：`list` / `create` / `patch` / `remove` / `can_remove` / `connect_params` /
-//! `host_key_view` / `observe_host_key` / `accept_host_key`。
+//! `set_endpoint_mode` / `endpoint_for` / `host_key_view` / `observe_host_key` / `accept_host_key`。
 //! **允许调用**：`credential`（校验引用、取认证材料）、`foundation::store`。
 //!
 //! termination: phase —— 对外的只读询问（`list` / `connect_params` / `host_key_view`）不改状态，
@@ -15,8 +16,9 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::{anyhow, Result};
 use tl_protocol::{
-    AcceptHostKeyRequest, CreateServerRequest, CredentialKind, HostKeyView, PatchServerRequest,
-    ServerDto, ServerKind, ServerList, ServersFile, LOCAL_SERVER_ID,
+    AcceptHostKeyRequest, CreateServerRequest, CredentialKind, EndpointKind, HostKeyView,
+    PatchServerRequest, ServerDto, ServerEndpoint, ServerKind, ServerList, ServersFile,
+    LOCAL_SERVER_ID,
 };
 
 use crate::foundation::store;
@@ -47,6 +49,7 @@ fn local_entry() -> ServerDto {
         kind: ServerKind::Local,
         host: "127.0.0.1".to_string(),
         port: 0,
+        endpoints: Vec::new(),
         credential_id: String::new(),
         username: String::new(),
         credential_kind: CredentialKind::Password,
@@ -98,6 +101,11 @@ pub struct ServerStore {
     pending: Mutex<HashMap<String, PendingHostKey>>,
     /// 最近一次建立会话的失败原因（内存，不落盘）。
     session_errors: Mutex<HashMap<String, String>>,
+    /// 当前网络位置（内存，**不落盘**）。
+    ///
+    /// 位置是**客户端偏好**：同一份配置在桌上与手机、在家与在外并不相同，
+    /// 所以它不进 `servers.json`，由客户端在初始化/切换时告知核心。
+    endpoint_mode: Mutex<EndpointKind>,
 }
 
 impl ServerStore {
@@ -107,7 +115,17 @@ impl ServerStore {
             credentials,
             pending: Mutex::new(HashMap::new()),
             session_errors: Mutex::new(HashMap::new()),
+            endpoint_mode: Mutex::new(EndpointKind::default()),
         }
+    }
+
+    /// 告知核心「我现在在内网还是外网」。切换后由业务层决定是否重连。
+    pub fn set_endpoint_mode(&self, mode: EndpointKind) {
+        *self.endpoint_mode.lock().expect("endpoint mode lock") = mode;
+    }
+
+    pub fn endpoint_mode(&self) -> EndpointKind {
+        *self.endpoint_mode.lock().expect("endpoint mode lock")
     }
 
     pub fn path(&self) -> &Path {
@@ -231,6 +249,7 @@ impl ServerStore {
             kind: ServerKind::Ssh,
             host: req.host,
             port: req.port,
+            endpoints: normalize_endpoints(req.endpoints)?,
             credential_id: req.credential_id,
             username: req.username,
             credential_kind: req.kind.unwrap_or(CredentialKind::Password),
@@ -301,6 +320,10 @@ impl ServerStore {
             }
             server.port = v;
         }
+        // 整组替换：`Some(vec![])` = 清空，回到「只用 host:port」。
+        if let Some(v) = req.endpoints {
+            server.endpoints = normalize_endpoints(v)?;
+        }
         if let Some(v) = req.credential_id {
             server.credential_id = v;
         }
@@ -368,10 +391,11 @@ impl ServerStore {
         if server.credential_id.trim().is_empty() {
             return Err(anyhow!("这条隧道还没填密码，无法连接"));
         }
+        let (host, port) = endpoint_for(server, self.endpoint_mode())?;
         Ok(ConnectParams {
             server_id: server.id.clone(),
-            host: server.host.clone(),
-            port: server.port,
+            host,
+            port,
             credential_id: server.credential_id.clone(),
             keepalive_secs: server.keepalive_secs,
             trusted_fingerprint: server.host_key_fingerprint.clone(),
@@ -481,6 +505,76 @@ impl ServerStore {
     }
 }
 
+/// 网络位置的用户可见名字。只在**提示与日志**里用，绝不参与判定。
+fn mode_label(mode: EndpointKind) -> &'static str {
+    match mode {
+        EndpointKind::Lan => "内网",
+        EndpointKind::Wan => "外网",
+    }
+}
+
+/// 按当前网络位置选出真正要连的 `host:port`。
+///
+/// 规则（设计 2026-11-23）：
+/// - `endpoints` 为空 → 唯一入口就是 `host:port`，**两种位置都用它**（旧配置零迁移）；
+/// - `endpoints` 非空 → 按 `kind` 精确匹配；同一位置有多条时取第一条（写入时已去重，
+///   手改文件留下的重复不会让连接行为变随机）；
+/// - 缺当前位置的入口 → **报错，不静默回退**：偷偷走另一条路径会让用户以为连上了。
+pub fn endpoint_for(server: &ServerDto, mode: EndpointKind) -> Result<(String, u16)> {
+    if server.endpoints.is_empty() {
+        return Ok((server.host.clone(), server.port));
+    }
+    server
+        .endpoints
+        .iter()
+        .find(|endpoint| endpoint.kind == mode)
+        .map(|endpoint| (endpoint.host.clone(), endpoint.port))
+        .ok_or_else(|| {
+            anyhow!(
+                "这台服务器没有『{}』入口，请在桌面端补一条",
+                mode_label(mode)
+            )
+        })
+}
+
+/// 入口落盘前的收敛：去空白、校验、同一位置只留第一条。
+///
+/// 同一位置出现多条时**不阻断保存**：用户手改过配置不该让整条隧道打不开，
+/// 留第一条并记一条警告即可（判定规则本身也只认第一条）。
+fn normalize_endpoints(input: Vec<ServerEndpoint>) -> Result<Vec<ServerEndpoint>> {
+    let mut out: Vec<ServerEndpoint> = Vec::with_capacity(input.len().min(2));
+    for endpoint in input {
+        let host = endpoint.host.trim().to_string();
+        if host.is_empty() {
+            return Err(anyhow!(
+                "『{}』入口的主机不能为空",
+                mode_label(endpoint.kind)
+            ));
+        }
+        if endpoint.port == 0 {
+            return Err(anyhow!(
+                "『{}』入口的端口必须在 1..=65535",
+                mode_label(endpoint.kind)
+            ));
+        }
+        if out.iter().any(|kept| kept.kind == endpoint.kind) {
+            tracing::warn!(
+                kind = ?endpoint.kind,
+                host = %host,
+                port = endpoint.port,
+                "同一网络位置有多条入口，已忽略后面的那条"
+            );
+            continue;
+        }
+        out.push(ServerEndpoint {
+            kind: endpoint.kind,
+            host,
+            port: endpoint.port,
+        });
+    }
+    Ok(out)
+}
+
 fn validate_create(req: &CreateServerRequest) -> Result<()> {
     if req.name.trim().is_empty() {
         return Err(anyhow!("服务器名不能为空"));
@@ -570,6 +664,7 @@ mod tests {
             name: name.into(),
             host: "192.0.2.90".into(),
             port: 22,
+            endpoints: Vec::new(),
             credential_id: credential_id.into(),
             username: "root".into(),
             kind: None,
@@ -1011,5 +1106,180 @@ mod tests {
             .expect("observe");
         f.servers.remove(&srv.id).expect("remove");
         assert!(f.servers.host_key_view(&srv.id).is_err());
+    }
+
+    // ── 双入口：内网 / 外网（2026-11-23） ──────────────────────────────
+
+    fn dual_endpoint_req(name: &str, credential_id: &str) -> CreateServerRequest {
+        let mut req = create_req(name, credential_id);
+        req.endpoints = vec![
+            ServerEndpoint {
+                kind: EndpointKind::Lan,
+                host: "192.0.2.90".into(),
+                port: 22,
+            },
+            ServerEndpoint {
+                kind: EndpointKind::Wan,
+                host: "203.0.113.7".into(),
+                port: 30222,
+            },
+        ];
+        req
+    }
+
+    #[test]
+    fn legacy_config_without_endpoints_still_connects_in_both_modes() {
+        // 旧配置（没有 endpoints）零迁移：两种位置都走 host:port，落盘也不凭空多字段。
+        let f = fixture("endpoint-legacy");
+        let srv = f
+            .servers
+            .create(create_req("web-01", &f.credential_id))
+            .expect("create");
+        assert!(srv.endpoints.is_empty());
+
+        for mode in EndpointKind::ALL {
+            f.servers.set_endpoint_mode(mode);
+            let params = f.servers.connect_params(&srv.id).expect("params");
+            assert_eq!(
+                (params.host.as_str(), params.port),
+                ("192.0.2.90", 22),
+                "旧配置在 {mode:?} 下必须照旧可用"
+            );
+        }
+
+        let raw = std::fs::read_to_string(f.servers.path()).expect("read servers.json");
+        assert!(!raw.contains("endpoints"), "空入口不该落盘：{raw}");
+    }
+
+    #[test]
+    fn endpoint_is_chosen_by_the_current_network_location() {
+        let f = fixture("endpoint-pick");
+        let srv = f
+            .servers
+            .create(dual_endpoint_req("web-01", &f.credential_id))
+            .expect("create");
+
+        f.servers.set_endpoint_mode(EndpointKind::Lan);
+        let lan = f.servers.connect_params(&srv.id).expect("lan");
+        assert_eq!((lan.host.as_str(), lan.port), ("192.0.2.90", 22));
+
+        f.servers.set_endpoint_mode(EndpointKind::Wan);
+        let wan = f.servers.connect_params(&srv.id).expect("wan");
+        assert_eq!((wan.host.as_str(), wan.port), ("203.0.113.7", 30222));
+    }
+
+    #[test]
+    fn missing_endpoint_for_current_location_is_refused_not_silently_falling_back() {
+        let f = fixture("endpoint-missing");
+        let mut req = create_req("web-01", &f.credential_id);
+        req.endpoints = vec![ServerEndpoint {
+            kind: EndpointKind::Lan,
+            host: "192.0.2.90".into(),
+            port: 22,
+        }];
+        let srv = f.servers.create(req).expect("create");
+
+        f.servers.set_endpoint_mode(EndpointKind::Wan);
+        let err = f
+            .servers
+            .connect_params(&srv.id)
+            .expect_err("缺『外网』入口必须报错");
+        assert!(err.to_string().contains("『外网』"), "{err}");
+        assert!(err.to_string().contains("补一条"), "{err}");
+    }
+
+    #[test]
+    fn duplicate_endpoints_keep_the_first_and_do_not_block_saving() {
+        let f = fixture("endpoint-dupe");
+        let mut req = create_req("web-01", &f.credential_id);
+        req.endpoints = vec![
+            ServerEndpoint {
+                kind: EndpointKind::Wan,
+                host: "203.0.113.7".into(),
+                port: 30222,
+            },
+            ServerEndpoint {
+                kind: EndpointKind::Wan,
+                host: "198.51.100.9".into(),
+                port: 30223,
+            },
+            ServerEndpoint {
+                kind: EndpointKind::Lan,
+                host: " 192.0.2.90 ".into(),
+                port: 22,
+            },
+        ];
+        let srv = f.servers.create(req).expect("重入口不该阻断保存");
+        assert_eq!(srv.endpoints.len(), 2, "同一位置只留一条");
+        assert_eq!(srv.endpoints[0].host, "203.0.113.7", "取第一条");
+        assert_eq!(srv.endpoints[1].host, "192.0.2.90", "主机名去空白");
+    }
+
+    #[test]
+    fn endpoints_are_validated_and_replaceable() {
+        let f = fixture("endpoint-patch");
+        let srv = f
+            .servers
+            .create(dual_endpoint_req("web-01", &f.credential_id))
+            .expect("create");
+
+        // 空主机直接拒绝：不能静默丢掉用户填的那条
+        let bad = PatchServerRequest {
+            endpoints: Some(vec![ServerEndpoint {
+                kind: EndpointKind::Wan,
+                host: "  ".into(),
+                port: 22,
+            }]),
+            ..Default::default()
+        };
+        assert!(f.servers.patch(&srv.id, bad).is_err());
+        assert_eq!(
+            stored(&f, &srv.id).endpoints.len(),
+            2,
+            "校验失败不能改动已有入口"
+        );
+
+        // 整组替换
+        let replaced = PatchServerRequest {
+            endpoints: Some(vec![ServerEndpoint {
+                kind: EndpointKind::Wan,
+                host: "203.0.113.7".into(),
+                port: 30222,
+            }]),
+            ..Default::default()
+        };
+        let updated = f.servers.patch(&srv.id, replaced).expect("patch");
+        assert_eq!(updated.endpoints.len(), 1);
+
+        // `Some(vec![])` = 清空，回到 host:port
+        let cleared = f
+            .servers
+            .patch(
+                &srv.id,
+                PatchServerRequest {
+                    endpoints: Some(Vec::new()),
+                    ..Default::default()
+                },
+            )
+            .expect("patch");
+        assert!(cleared.endpoints.is_empty());
+        f.servers.set_endpoint_mode(EndpointKind::Wan);
+        let params = f.servers.connect_params(&srv.id).expect("params");
+        assert_eq!((params.host.as_str(), params.port), ("192.0.2.90", 22));
+    }
+
+    #[test]
+    fn fingerprint_is_per_sshd_not_per_endpoint() {
+        // 入口换了，信任状态必须原样带过去：指纹是 sshd 的身份，不是地址的属性。
+        let f = fixture("endpoint-fingerprint");
+        let mut req = dual_endpoint_req("web-01", &f.credential_id);
+        req.host_key_fingerprint = Some("SHA256:known".into());
+        let srv = f.servers.create(req).expect("create");
+
+        for mode in EndpointKind::ALL {
+            f.servers.set_endpoint_mode(mode);
+            let params = f.servers.connect_params(&srv.id).expect("params");
+            assert_eq!(params.trusted_fingerprint.as_deref(), Some("SHA256:known"));
+        }
     }
 }

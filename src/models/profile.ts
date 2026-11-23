@@ -6,7 +6,13 @@
  * 否则必然出现"预览说能建、落地却失败"。
  */
 
-import type { CredentialKind, HeaderRewrite, ServerDto, TunnelDto } from '../api/types';
+import type {
+  CredentialKind,
+  HeaderRewrite,
+  ServerDto,
+  ServerEndpoint,
+  TunnelDto,
+} from '../api/types';
 import { zip, unzip, type ZipEntry } from './zip';
 
 export const PROFILE_KIND = 'threadline.profile';
@@ -51,6 +57,8 @@ export interface ProfileServer {
   name: string;
   host: string;
   port: number;
+  /** 双入口随包走：手机端靠它区分内网 / 外网。老包没有这个字段 = 空。 */
+  endpoints?: ServerEndpoint[];
   username: string;
   credential_kind: CredentialKind;
   keepalive_secs: number;
@@ -150,6 +158,8 @@ export function buildProfile(opts: BuildOptions): BuiltPackage {
       name: server.name,
       host: server.host,
       port: server.port,
+      // 空入口不写字段：老包结构不变，也避免每台机器多一段空数组
+      ...(server.endpoints?.length ? { endpoints: server.endpoints } : {}),
       username: server.username,
       credential_kind: server.credential_kind ?? 'password',
       keepalive_secs: server.keepalive_secs,

@@ -774,3 +774,30 @@ Expected: 全绿；`verify.ps1` 仍是 ASCII-only（Windows PowerShell 5.1 读 A
   `am force-stop` 后服务也不会自动恢复绑定；
 - **A5 口子**：这些文件必须挪出 release 构建（`src/debug` 或 `debugImplementation`），否则商店包会带一个
   可被 adb 接管界面的服务。
+
+## Task A1.0 执行记录（2026-11-23）
+
+**做了什么**（协议 + 核心 + 导入导出透传，桌面 UI 留到下一步）：
+
+| 层 | 改动 |
+|---|---|
+| `tl-protocol` | 新增 `EndpointKind { Lan, Wan }`（serde snake_case，`Default = Lan`）与 `ServerEndpoint { kind, host, port }`；`ServerDto` / `CreateServerRequest` / `ProfileServer` 加 `endpoints: Vec<…>`（`serde(default)`，空时不序列化、不落盘）；`PatchServerRequest` 加 `endpoints: Option<Vec<…>>`（`Some(vec![])` = 清空） |
+| `tl-core` `models::server` | 创建/覆盖写入前 `normalize_endpoints()`：去空白、拒绝空主机与 `port == 0`、同一 `kind` 只留第一条并 `tracing::warn`（不阻断保存）；`endpoint_for(server, mode)` 纯函数选入口；`ServerStore` 持「当前网络位置」**内存态**（`set_endpoint_mode` / `endpoint_mode`，默认 `Lan`，不落盘）；`connect_params()` 一律经它取 `host:port` |
+| `tl-core` `business::profile` | 导入 `create` 带 `endpoints`；`overwrite` 用 `Some(endpoints)` 整组替换（包没带就清空，符合「整台替换」语义） |
+| 前端 | `api/types.ts` 加 `EndpointKind` / `ServerEndpoint` 与三处请求字段；`models/profile.ts` 导出时带 `endpoints`（空则省略）；`ProfileImportDialog` 导入时原样回传 |
+
+**验收**：`cargo test`（core 285 / protocol 25）、`clippy -D warnings`、`fmt --check`、`vitest`（187）、
+`vue-tsc + vite build`、`msocheck --selftest`(44) + 架构检查全绿；`src-tauri` 独立 workspace 亦能编译。
+
+**四条语义与对应测试**：
+
+1. 旧配置（无 `endpoints`）→ 两种位置都用 `host:port`，落盘不凭空多字段
+   （`legacy_config_without_endpoints_still_connects_in_both_modes`、协议 `servers_without_endpoints_stay_readable`）；
+2. 非空 → 按 `kind` 精确匹配（`endpoint_is_chosen_by_the_current_network_location`）；
+3. 缺当前位置的入口 → 报错「这台服务器没有『外网』入口，请在桌面端补一条」，不静默回退
+   （`missing_endpoint_for_current_location_is_refused_not_silently_falling_back`）；
+4. 同一 `kind` 多条 → 取第一条（`duplicate_endpoints_keep_the_first_and_do_not_block_saving`）；
+   另补 `endpoints_are_validated_and_replaceable` 与 `fingerprint_is_per_sshd_not_per_endpoint`。
+
+**刻意留的缺口**：`set_endpoint_mode` 目前**没有调用方**（核心 HTTP 接口与桌面「网络位置」开关在下一步），
+因此默认恒 `Lan`、旧配置行为与今天完全一致；手机端 A1.2 门面再把它导出去。
