@@ -147,6 +147,8 @@ impl TunnelRunner {
     /// 会话按需建立：同一隧道的第二条转发直接复用已有会话，**不会再登录一次**。
     pub async fn start(self: &Arc<Self>, id: &str) -> Result<()> {
         if self.tasks.lock().expect("tasks lock").contains_key(id) {
+            // 幂等的重入不是异常：界面与守护都会重复表达"我要它开着"。
+            tracing::debug!(tunnel = %id, "转发已在运行，忽略重复启动");
             return Ok(());
         }
 
@@ -187,10 +189,19 @@ impl TunnelRunner {
         };
 
         let (bind_host, bind_port) = crate::models::tunnel::effective_addr(&def);
+        tracing::info!(
+            tunnel = %id,
+            name = %def.name,
+            entry = %format!("{bind_host}:{bind_port}"),
+            target = %format!("{}:{}", def.remote_host, def.remote_port),
+            ssh = !local,
+            "启动转发"
+        );
         let listener = match engine::bind_local(bind_host, bind_port).await {
             Ok(listener) => listener,
             Err(e) => {
                 let reason = e.to_string();
+                tracing::warn!(tunnel = %id, entry = %format!("{bind_host}:{bind_port}"), reason, "本地端口绑定失败");
                 self.tunnels.apply(
                     id,
                     TunnelEvent::BindFailed {
@@ -256,6 +267,7 @@ impl TunnelRunner {
     }
 
     pub async fn stop(&self, id: &str) -> Result<()> {
+        tracing::info!(tunnel = %id, "停止转发");
         self.forget_paused(id);
         let running = self.tasks.lock().expect("tasks lock").remove(id);
         if let Some(running) = running {
@@ -275,6 +287,7 @@ impl TunnelRunner {
         }
         // 显式断开会显式停转发：这不是"掉线"，重连后不该被自动拉起来。
         self.paused.lock().expect("paused lock").remove(server_id);
+        tracing::info!(server = %server_id, "断开隧道会话");
 
         let forwards: Vec<String> = self
             .tunnels
@@ -314,6 +327,7 @@ impl TunnelRunner {
             return Ok(0);
         }
 
+        tracing::info!(server = %server_id, "切换网络入口，重建会话");
         self.pause_forwards_for(server_id).await;
         let paused = self
             .paused
@@ -457,10 +471,12 @@ impl TunnelRunner {
 
             if !self.session_connected(&server_id) {
                 // 先把它下面的转发停干净：监听不该继续绑在一个死会话上。
+                tracing::info!(server = %server_id, "会话不在，开始重连");
                 self.pause_forwards_for(&server_id).await;
                 match self.ensure_session(&server_id).await {
                     Ok(_) => {
                         backoff.reset();
+                        tracing::info!(server = %server_id, "会话已恢复");
                         // 断线前在跑的优先恢复（不看 auto_start），再把自启的补齐。
                         self.resume_paused_forwards(&server_id).await;
                         self.resume_auto_start_forwards(&server_id).await;
@@ -468,14 +484,25 @@ impl TunnelRunner {
                     Err(outcome) if wants_retry(&outcome) => {
                         // 网络类问题：退避后继续试，别停在那儿假装在连。
                         let wait = backoff.next_delay().unwrap_or(30);
+                        tracing::warn!(
+                            server = %server_id,
+                            reason = %engine::describe(&outcome),
+                            retry_in_secs = wait,
+                            "重连失败，按退避继续重试"
+                        );
                         if wait_cancel(&mut cancel, wait).await {
                             return;
                         }
                         continue;
                     }
-                    Err(_) => {
+                    Err(outcome) => {
                         // 指纹未确认 / 认证被拒：重试一万次也不会变，
                         // 还会把服务器惹到封 IP。停下来等人处理。
+                        tracing::warn!(
+                            server = %server_id,
+                            reason = %engine::describe(&outcome),
+                            "重连放弃：这类失败不会自行恢复"
+                        );
                         return;
                     }
                 }
@@ -517,6 +544,12 @@ impl TunnelRunner {
         }
 
         if !paused_now.is_empty() {
+            tracing::warn!(
+                server = %server_id,
+                forwards = paused_now.len(),
+                ids = ?paused_now,
+                "会话断开：暂停这些转发，重连后按名单恢复"
+            );
             let mut paused = self.paused.lock().expect("paused lock");
             let list = paused.entry(server_id.to_string()).or_default();
             list.extend(paused_now);
@@ -536,6 +569,14 @@ impl TunnelRunner {
             .expect("paused lock")
             .remove(server_id)
             .unwrap_or_default();
+        if !ids.is_empty() {
+            tracing::info!(
+                server = %server_id,
+                forwards = ids.len(),
+                ids = ?ids,
+                "按掉线前的名单恢复转发"
+            );
+        }
         for id in ids {
             let _ = self.start(&id).await;
         }
@@ -620,6 +661,7 @@ impl TunnelRunner {
             let sessions = self.sessions.lock().expect("sessions lock");
             if let Some(session) = sessions.get(server_id) {
                 if !session.handle.is_closed() {
+                    tracing::debug!(server = %server_id, "复用已有 SSH 会话");
                     return Ok(Arc::clone(&session.handle));
                 }
             }
@@ -655,11 +697,22 @@ impl TunnelRunner {
             trusted_fingerprint: params.trusted_fingerprint.clone(),
             keepalive_secs: params.keepalive_secs as u64,
         };
+        // 用户名不是秘密（服务器上 `who` 就能看到），而且排障时"用哪个账号连的"很关键；
+        // 秘密只有密码 / 私钥 / 口令，那些**永远不进日志**。
+        let user = material.username.clone();
+        let endpoint = format!("{}:{}", config.server_host, config.server_port);
+        tracing::info!(server = %server_id, endpoint = %endpoint, user = %user, "建立 SSH 会话");
 
         let (cancel, cancel_rx) = watch::channel(false);
         let handle = match engine::open_session(&config, to_login(material), cancel_rx).await {
             Ok(handle) => handle,
             Err(outcome) => {
+                tracing::warn!(
+                    server = %server_id,
+                    endpoint = %endpoint,
+                    reason = %engine::describe(&outcome),
+                    "建立 SSH 会话失败"
+                );
                 // 隧道行只显示"未连接"时用户没法判断原因，把这次的失败理由一起记下。
                 self.servers
                     .set_session_error(server_id, engine::describe(&outcome));
@@ -677,6 +730,7 @@ impl TunnelRunner {
 
         // 连上了：上一次的失败原因不再成立。
         self.servers.clear_session_error(server_id);
+        tracing::info!(server = %server_id, endpoint = %endpoint, user = %user, "SSH 会话已建立");
 
         self.sessions.lock().expect("sessions lock").insert(
             server_id.to_string(),
@@ -717,6 +771,7 @@ impl TunnelRunner {
 
             // 会话已经建立并认证过：这条转发可以进入 Running 了。
             let _ = self.tunnels.apply(&id, TunnelEvent::HandshakeOk);
+            tracing::info!(tunnel = %id, "转发进入运行中（握手完成）");
 
             let tunnels_for_error = Arc::clone(&self.tunnels);
             let error_id = id.clone();
@@ -728,6 +783,7 @@ impl TunnelRunner {
             let entry_tls = match build_entry_tls(self.gateway.as_ref(), &def) {
                 Ok(acceptor) => acceptor,
                 Err(message) => {
+                    tracing::error!(tunnel = %id, reason = %message, "入口 TLS 构造失败，拒绝退回明文");
                     self.tunnels.set_last_error(&id, message);
                     let _ = self.tunnels.apply(&id, TunnelEvent::Stop);
                     return;
@@ -762,13 +818,26 @@ impl TunnelRunner {
                     let _ = self.tunnels.apply(&id, TunnelEvent::Stop);
                     return;
                 }
-                engine::EngineOutcome::NetworkFailed { .. } => {
+                engine::EngineOutcome::NetworkFailed { reason, during } => {
                     let _ = self.tunnels.apply(&id, engine::to_event(&outcome));
 
                     let Some(secs) = backoff.next_delay() else {
+                        tracing::error!(
+                            tunnel = %id,
+                            reason = %reason,
+                            during = ?during,
+                            "重试次数耗尽，停止转发"
+                        );
                         let _ = self.tunnels.apply(&id, TunnelEvent::RetryExhausted);
                         return;
                     };
+                    tracing::warn!(
+                        tunnel = %id,
+                        reason = %reason,
+                        during = ?during,
+                        retry_in_secs = secs,
+                        "网络失败，按退避重连"
+                    );
                     if !wait_backoff(&current, secs, &mut cancel).await {
                         let _ = self.tunnels.apply(&id, TunnelEvent::Stop);
                         return;
@@ -793,6 +862,7 @@ impl TunnelRunner {
                     let _ = self.tunnels.apply(&id, TunnelEvent::BackoffElapsed);
                 }
                 engine::EngineOutcome::NeedsTrust { fingerprint } => {
+                    tracing::warn!(tunnel = %id, server = %def.server_id, fingerprint = %fingerprint, "主机密钥待确认");
                     let _ = self.servers.observe_host_key(
                         &def.server_id,
                         fingerprint,
@@ -802,6 +872,12 @@ impl TunnelRunner {
                     return;
                 }
                 other => {
+                    // 认证被拒 / 指纹不一致 / 没填凭据：都不会自行恢复，记下原因就停。
+                    tracing::warn!(
+                        tunnel = %id,
+                        reason = %engine::describe(other),
+                        "转发停止：不可重试的失败"
+                    );
                     let _ = self.tunnels.apply(&id, engine::to_event(other));
                     return;
                 }
@@ -824,6 +900,7 @@ impl TunnelRunner {
     ) {
         // 本机的"握手"就是不握手：监听成功即视为连上。
         let _ = self.tunnels.apply(&id, TunnelEvent::HandshakeOk);
+        tracing::info!(tunnel = %id, "本机转发已监听");
 
         let tunnels_for_error = Arc::clone(&self.tunnels);
         let error_id = id.clone();
@@ -835,6 +912,7 @@ impl TunnelRunner {
         let entry_tls = match build_entry_tls(self.gateway.as_ref(), &def) {
             Ok(acceptor) => acceptor,
             Err(message) => {
+                tracing::error!(tunnel = %id, reason = %message, "入口 TLS 构造失败，拒绝退回明文");
                 self.tunnels.set_last_error(&id, message);
                 let _ = self.tunnels.apply(&id, TunnelEvent::Stop);
                 return;
@@ -867,6 +945,7 @@ impl TunnelRunner {
             }
             other => {
                 // 没有会话可重建：监听出错就把原因留下并停下，不进退避。
+                tracing::warn!(tunnel = %id, reason = %engine::describe(&other), "本机转发停止");
                 self.tunnels.set_last_error(&id, engine::describe(&other));
                 let _ = self.tunnels.apply(&id, TunnelEvent::Stop);
             }
