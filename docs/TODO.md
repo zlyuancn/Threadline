@@ -8,7 +8,7 @@
 | 批次 | 状态 | 详情 |
 |---|---|---|
 | B7 收口（环境验证 + 安装实装） | 🚧 进行中 | `docs/TESTPLAN.md` |
-| 安卓端 A0–A5（`-L` + 内置浏览器） | 🚧 A0 已完成（2026-11-21 真机通过）；设计已修订；**A1 进行中：A1.0 / A1.2 / A1.3 / A1.4 已落地；A1.5 只完成文件通道（2026-11-23），扫码与局域网通道待补（缺扫码组件，外网不可达）；A1.6 桌面端「配置迁移」已完成（2026-11-23）** | `docs/plans/2026-11-19-android-client-design.md`、`docs/plans/2026-11-19-android-client-plan.md` |
+| 安卓端 A0–A5（`-L` + 内置浏览器） | 🚧 A0 已完成（2026-11-21 真机通过）；设计已修订；**A1 代码侧全部落地：A1.0 / A1.2 / A1.3 / A1.4 / A1.5（文件 + 扫码两条通道）/ A1.6 桌面端「配置迁移」；剩真机点检** | `docs/plans/2026-11-19-android-client-design.md`、`docs/plans/2026-11-19-android-client-plan.md` |
 | 服务器管理 P2 · 终端 | 🚧 代码侧完成（2026-11-19），真机待验 | `docs/plans/2026-11-19-server-terminal-design.md`、`docs/plans/2026-11-19-server-terminal-plan.md` |
 
 代码侧 B0–B6 已全部完成（见 `DONE.md`）。剩下的都是**只能在真机上做**的验证。
@@ -36,9 +36,11 @@ C 档（DNS 劫持）留后续。技术栈：Kotlin + Compose + Rust 共享核�
 - [x] **A0.3 WebView 打回环别名（2026-11-21 真机通过）**：两条别名转发 `127.0.0.2:8124` / `127.0.0.5:8125`
   同时 `running`；两个 WebView 各自加载，WebView cookie 库里是**两条独立 host 记录**，cookie 按 host 隔离成立，
   不需要独立进程或独立数据目录。`127.0.0.2`–`127.0.0.5` 均可 `bind`。
-- [ ] **A0 遗留：断线不会自动恢复**（不是缺陷，是 spike 未接 keeper）：关 WiFi 后 `nc` 得 `Connection refused`，
-  端口已释放 → 会话断开**能被检测到**；但 `tl-mobile` 只跑了一次 `serve_listener`，重退避逻辑在
-  `business::tunnel_runner`。A1/A2 接 `Services` 时一并接入，届时补测「飞行模式 30s → `backoff` → `running`」。
+- [ ] **A0 遗留：断线恢复待真机确认**（代码缺口已随 A1.2 补上，未实测）：spike 时代 `tl-mobile` 只跑一次
+  `serve_listener`，退避重连在 `business::tunnel_runner`；A1.2 门面改走 `Services::start_tunnel` →
+  `runner.start` → `listener_loop`，那里自带 `Backoff` 与会话重建（`TunnelEvent::BackoffElapsed`），
+  「关 WiFi 后自动恢复」在代码上应当已成立。**待真机补测**：飞行模式 30s → `backoff` → `running`，
+  且恢复的是掉线前真在跑的那批（不看 `auto_start`）；可与 TESTPLAN 第十节 A-39 同一轮顺手验。
 - [x] **A0 结论：技术路线成立**——`ring` 可交叉编译、UniFFI+JNA 在真机可用、`-L` 数据面可跑、回环别名+WebView 可用。
   **不需要退 `aws-lc-rs`，也不需要翻案退 sshj。**
 - [x] **设计文档修订（2026-11-23 完成，commit `697232a`）**：术语统一为「服务器 / 隧道 / 应用（磁贴）」三层、
@@ -81,12 +83,8 @@ C 档（DNS 劫持）留后续。技术栈：Kotlin + Compose + Rust 共享核�
   `business/mobile_import.rs`），门面只映射；`ServerStore::upsert_imported` 按包内 id 落地。
   计划的三处修正（合并位置、`AuthFailed` 合并、首版不带图标）记在 `DONE.md`。
   单测：协议 26 / 核心 299 / 门面 3。
-- [ ] **A1.5 扫码通道（同一 WiFi）与局域网拉包**：CameraX + ML Kit 条码识别 → 校验私有网段 URL →
-  `GET` 拉包（5s 超时 / 4 MB 上限 / 只收 octet-stream）→ 扫口令码自动填入。
-  **当前阻塞**：本机外网不可达（直连与 `192.168.28.251:6478` 代理均为 000），Gradle 依赖下不来；
-  接口与包格式已就位，只差相机 + 扫码组件与联调。
-- [ ] **A1.5 真机点检**：按 `docs/TESTPLAN.md` 第十节逐条跑（含 M-07 导入后 `credentials.dat` 无明文）。
-  真机项需先有 A1.6 导出的真实包，当前只能自造包做冒烟。
+- [ ] **A1.5 真机点检**：按 `docs/TESTPLAN.md` 第十节（A-20…A-40）逐条跑（含扫码通道、M-07 导入后
+  `credentials.dat` 无明文）。真机项需先有 A1.6 导出的真实包，当前只能自造包做冒烟。
 - [x] **A1.6 桌面端「配置迁移」（2026-11-23 完成）**：设置页新增「配置迁移」面板，四个平铺动作
   两进两出（从文件导入 / 从局域网地址导入 / 导出到文件 / 分享到局域网）。
   核心新增六条端点：`/mobile/export`、`/mobile/fetch`、`/mobile/preview`、`/mobile/apply`、
@@ -105,8 +103,11 @@ C 档（DNS 劫持）留后续。技术栈：Kotlin + Compose + Rust 共享核�
   Tauri `save_profile_package` / `open_profile_package` 增可选 `extension`（`.threadline` / `.tlmobile`）。
   单测：核心 318（+19：口令格式 / 出包闭环 / 取包校验 / 一次性地址 / 重新生成 / 端口释放）、前端 206（+14：口令与二维码）。
   两处计划外决定记在 `DONE.md`（取包放核心、QR 不新增 npm 依赖）。
-- [ ] **A1.6 真机联调**：桌面导出 → 微信发到手机 → App 导入；再走一次「局域网分享 → 手机取包」。
-  需要手机端扫码组件（A1.5 扫码通道）才能全流程走通；文件通道可先验。验收项见 `docs/TESTPLAN.md` 第十一节 G-01…G-09。
+- [ ] **A1.6 真机联调**：桌面导出 → 微信发到手机 → App 导入；再走一次「局域网分享 → 手机扫码取包」。
+  两条通道的组件都已就位（扫码见 A1.5），缺的只是真机。验收项见 `docs/TESTPLAN.md` 第十一节 G-01…G-09。
+  桌面侧的数据面已用 `scripts/smoke-migration.ps1` 验过（15 项，见续接点）。
+- [ ] **桌面端「配置迁移」界面点检**：TESTPLAN 第十一节 G-01（保存对话框默认名、保存前不出现口令）/
+  G-02（显示口令与口令二维码、没看口令就关窗要拦一次）/ G-08（五分钟无操作自动关）。纯界面项，需人点。
 - [ ] A2 转发管理：列表、增删改、启停、主机密钥确认、退避重连（复用现有模型；`tl-mobile` 已能启停，缺的是界面与 keeper）
 - [ ] A3 浏览器入口：WebView 宿主、回环别名开关、cookie 隔离验证、明文白名单
 - [ ] A4 前台服务：常驻通知、进程被杀恢复、Doze 引导、日志导出
@@ -216,6 +217,32 @@ C 档（DNS 劫持）留后续。技术栈：Kotlin + Compose + Rust 共享核�
       表单里只留**状态与错误**——端口冲突、非法组合、开关为什么置灰、启用后会不会立即连接。
       收起的是：协议三种模式、域名会写 hosts、头改写具体改什么、端口建议 443/80、图标会压到 128px。
 - [ ] 观感点检：折叠区高度、标题栏对比度、窄屏下摘要是否被截断、气泡在弹窗边缘是否翻边。
+
+### 可观测性 / 日志（2026-11-24 记为待实现，**本会话不实现**）
+
+> 起因：用户问「所有操作有日志吗？未来故障能否靠日志排查」。核查结论是**目前不能**：
+> 核心层的日志根本没用文件记录。以下为核查到的事实，动手前先读，别重复调查。
+
+- **核心日志没有写入文件**：`crates/tl-core/src/main.rs` 只有 `tracing_subscriber::fmt().init()`（stdout）；
+  `Cargo.toml` 无 `tracing-appender`；agent（`src-tauri/main.rs`）用 `Command::new` 拉起核心时**没有捕获 stdout**，
+  所以核心日志全部丢弃。`%PUBLIC%\Threadline\logs\` 下**只有 `agent.log`**（实测 1330 行 / 82.9 KB）。
+- **核心几乎不打点**：全 crate 仅 9 处 `tracing::*`（`main.rs` 4、`models/server` 1、`share_lan` 2、
+  `business/mod` 1、`mobile_export` 1）——隧道退避/重连、主机密钥、端口冲突、导入与取包失败全无记录。
+- **`agent.log` 信噪比差**：1330 行里 247 行是 `webview: rendering=true/false`；无轮转；行首是 unix 秒。
+- **界面「核心日志」名不副实**：`/logs` 读 logs 目录里最新的那个文件（实际是 `agent.log`），
+  默认 tail 200、上限 2000，不能选文件、不能导出。
+- **安卓端零日志**：`crates/tl-mobile` 无 `tracing`/`android_logger`；Kotlin 仅 16 处 `Log.*`
+  （`ControlServer`、`SpikeActivity` 等），只有 logcat，没有文件也没有导出（A4 的「日志导出」未做）。
+
+**要做的最小闭环（1+2+3 一起做才有意义）**
+
+- [ ] **1. 核心日志写入文件**：加 `tracing-appender`，按天滚动到 `logs/core.log`，保留 7 天；默认级别 `info`。
+- [ ] **2. 关键操作打点**：隧道 `start/stop/backoff/handshake/error`、会话重建、`share start/stop`、
+      `fetch` 失败原因、`bundle open/apply` 结果、4xx 响应码。
+      **红线：口令、密文、凭据明文永不入日志**，只记 code 与计数。
+- [ ] **3. agent.log 降噪 + 轮转**：`webview: rendering` 改成状态翻转才记（或降到 debug），行首换本地时间。
+- [ ] **4. 界面**：设置页「核心日志」拆成「核心 / 助手」两个来源 + 一键导出（现在只有 tail）。
+- [ ] **5. 安卓**：`android_logger` 或写应用内文件 + A4 的日志导出一起做。
 
 ### 体验与健壮性（可自行推进）
 
@@ -422,28 +449,55 @@ C 档（DNS 劫持）留后续。技术栈：Kotlin + Compose + Rust 共享核�
   `git.zly.m` 那个私有远端已于 2026-11-18 从 remote 中移除——它在本机配置成拉取型镜像，
   push 会被拒（`Mirror Repository zlyuancn/threadline is read-only`），留着只会让
   `git status` 长期显示 ahead 并诱导误推。
-- **测试环境状态**：本机门禁全绿（cargo test 251 + agent 11 + frontend 142 + msocheck 通过 + clippy + fmt + 构建，
-  2026-11-18 本机访问落地后重测）；
-  两条冒烟脚本（`smoke.ps1` 控制面、`smoke-agent.ps1` 托盘与单实例）——`smoke-wake.ps1` 已随两进程改造删除。
+- **测试环境状态**：本机门禁全绿（2026-11-24 重测：core 320 + main 11 + wake 18 + protocol 26 + mobile 3、
+  前端 21 文件 / 179 项、`pnpm build`、clippy、fmt、msocheck）；
+  三条冒烟脚本（`smoke.ps1` 控制面、`smoke-agent.ps1` 托盘与单实例、`smoke-migration.ps1` 配置迁移端到端
+  ——15 项，起临时核心、不碰用户配置、App 开着也能跑）——`smoke-wake.ps1` 已随两进程改造删除。
   NSIS 安装包已产出并**实际安装过一次**（`%LOCALAPPDATA%\Threadline\`，两 exe + uninstall）。
 - **已真机验证**：真实 sshd 打通并跑通数据面（T-01）；主机密钥确认 → 信任 → 重新启动的完整用户流程。
 - **未做**：断线恢复与 keepalive 失效（T-06/T-09）、UAC 自启实测、零登录会话实测、卸载残留检查、
   本机程序接域名的真机链路。
-- **下一步**：安卓端 **A0 已完成**、**A1.0 / A1.2 / A1.3 / A1.4 已落地**、
-  **A1.5 文件通道已落地**（2026-11-23）。A1.5 的形态：文件（`.tlmobile`）→ 32 位口令 → 核心解密算差异 →
+- **下一步**：安卓端 **A1 代码侧全部落地**——A0（真机通过）、A1.0 / A1.2 / A1.3 / A1.4、
+  **A1.5 两条通道**（文件 2026-11-23、扫码 2026-11-24）、**A1.6 桌面端「配置迁移」**（2026-11-23）。
+  A1.5 的形态：文件（`.tlmobile`）或同一 WiFi 扫码取包 → 32 位口令 → 核心解密算差异 →
   确认页 → 按 `server_id` 作用域替换落盘；解密与合并都在 `tl-core`（`foundation/bundle.rs` +
-  `business/mobile_import.rs`），门面只 `preview_bundle` / `apply_bundle` 两个映射函数，
+  `business/mobile_import.rs`），取包也在核心（`share_lan::fetch_bytes`，门面只映射字节），
+  门面只 `preview_bundle` / `apply_bundle` / `fetch_share_bundle` 三个映射函数，
   `MobileError::ImportRejected { code }` 让 Kotlin 按类型给文案。**导入不自动拨号**。
-  **A1.6 桌面端「配置迁移」已落地**（2026-11-23）：真实可导入的包现在能出了（文件 / 局域网两条通道）。
-  接着只剩两件：① **A1.5 扫码 + 局域网通道**（CameraX + ML Kit；当前外网不可达，依赖下不来，
-  接口与包格式已就位）；② **A1.6 真机联调**（文件通道可先验，扫码通道要先有 ①）。
+  **扫码通道的数据面已在宿主端到端验过**（`facade_shares_and_fetches_over_lan`：真分享服务 → 门面取包 →
+  切口令态 → 解密算差异 → 二次取包已失效）；**接着只剩真机**：① A1.5 扫码通道真机（相机权限 / 扫码识别 /
+  口令自动填入 / 错口令·扫错码·断网三条人机路径）；② A1.6 真机联调（桌面导出 → 手机导入；局域网分享 → 扫码取包）。
+  **桌面侧不用手机也能做的都做完了**：`scripts/smoke-migration.ps1` 15 项（导出 / 预览 / 错口令 400 /
+  分享两段式 / 本机取包 / 一次性 / 关窗释放端口）＋前端 179 项 + `pnpm build` 全绿；
+  只剩 G-01 / G-02 / G-08 三个纯界面项要人点。
   真机项按 `docs/TESTPLAN.md` 第七节（桌面）、第八节（门面，含 M-07 Keystore）、第九节（界面骨架）
-  与第十节（导入通道）点检。
+  与第十节（导入两条通道，A-20…A-40）点检。**本机当前无设备在线**（`adb devices` 空）。
   spike 的裸表单（`SpikeActivity` / `WebSpikeActivity`）只是验证工具，不得当作产品界面依据。
   桌面侧并行先解决"安全软件白名单"（否则面板无法连外部 SSH），其余按「待办」逐条验证。
-- **门禁范围提醒**：安卓端目前只验 `gradlew :app:assembleDebug`，Gradle 与 msocheck-for-Kotlin
-  尚未进 `scripts/verify.ps1`（A5.2）；改安卓代码时不要误以为 `verify.ps1` 覆盖了它。
+- **已记待实现（2026-11-24 决定本会话不做）**：**可观测性 / 日志**五件——① 核心日志落盘
+  （现在只有 stdout，agent 拉起时不接管 → 全丢）；② 关键操作打点（隧道退避/重连、分享/取包、导入结果）；
+  ③ `agent.log` 降噪与轮转；④「核心日志」拆核心/助手并支持导出；⑤ 安卓日志落文件 + 导出。
+  事实与判据已写在「待办 → 可观测性 / 日志」，动手前先读那段，别重新查一遍。
+- **门禁范围提醒**：安卓端目前只验 `gradlew :app:assembleDebug` / `:app:assembleRelease`（后者未签名），
+  Gradle 与 msocheck-for-Kotlin 尚未进 `scripts/verify.ps1`（A5.2）；改安卓代码时不要误以为 `verify.ps1` 覆盖了它。
+- **门禁偶发（待观察）**：2026-11-24 一次 `cargo test --workspace` 报 core「317 通过 / 1 失败」，
+  随后连跑 9 次（含 6 次单跑 `tl-core`）全绿，未复现；怀疑并行端口 / 时序。再现时把失败测试名与
+  日志（`tmp/logs/`）补进本条，别当没事发生。
 - **拍板记录**：
+  - 2026-11-24：**配置包错误必须是 4xx，不是 500**——桌面端真核心端到端抓到的：`/mobile/preview` 与
+    `/mobile/apply` 在口令打错时返回 `500 internal_error`（`open` 把 `BundleError` 擦成字符串，落进
+    `ApiFailure::from` 的兜底）。改为**保留类型**（`BundleOpenError` + `open_error_code`）并在接口层映射
+    **400**，`code` 与手机 `MobileError::ImportRejected` 同词；「没有可导出的服务器」「没有找到局域网地址」
+    这两类**当前状态不满足**的失败映射 **409**。不做「继续靠消息关键词猜」，因为口令打错本来就该有类型。
+  - 2026-11-24：**A1.5 扫码通道的四处决定**——① **取包走核心**：新增
+    `share_lan::fetch_bytes`（`fetch` 改成它的 base64 包装）＋门面 `fetchShareBundle`，
+    不在 Kotlin 里再写一套 HTTP，也不重复「只认私网 / 5 秒 / 4 MB / octet-stream / TLMB」判据；
+    附带好处是明文请求不经过 WebView，`usesCleartextTraffic="false"` 不会挡它。
+    ② **ML Kit 用 bundled 变体**（`com.google.mlkit:barcode-scanning`，模型进 APK）：
+    unbundled 要走 Google Play Services 下载，国内 ROM 多数没有 GMS；代价是 debug APK
+    15.47 → 27.11 MB，真机点检时确认安装与首次识别没有额外门槛。③ **扫码只做形状识别**
+    （`http://` 开头 = 地址；归一化后 32 位 = 口令），私网合规与口令对错分别由核心与 GCM 认证判。
+    ④ **包与口令任一到齐即自动解密**，同一组「包 + 口令」只试一次，换包或改口令才重试。
   - 2026-11-23：**A1.5 实作时的三处修正**——① 解密/合并放 `tl-core`（`foundation/bundle.rs` +
     `business/mobile_import.rs`），不按计划初稿放 `tl-mobile/src/import.rs`：门面禁止藏规则（A5 的 R7 会拦）；
     ② 「口令错」与「内容被改动」合并成 `AuthFailed`——GCM 认证只有一个结论，分开报是假信息，

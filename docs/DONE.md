@@ -2,6 +2,60 @@
 
 > 只增不改。收口时从 `TODO.md` 整条搬入，带完成日期、门禁结果与详情指针。
 
+## 2026-11-24 桌面端「配置迁移」接口层端到端验证（并修掉一个真缺陷）
+
+- **起因**：安卓侧只能做宿主验证后，用户追问「桌面端你验证了吗」。此前的验证都在 Rust 内部
+  （`tl-mobile` 单测与 `share_lan` 单测），**没有**用真核心的 HTTP 接口跑过一遍。
+- **做法**：新增 `scripts/smoke-migration.ps1`——起一个**独立数据目录**的临时 `tl-core`
+  （`--manual --data-dir <temp>`，桌面 App 开着也不冲突：随机端口 + 不碰用户配置），用真 HTTP API
+  跑 15 项：建服务器（带凭据）+ 建转发 → `/mobile/export`（`TLMB` 魔数 / 32 位口令 / 建议名 /
+  servers·forwards·credentials 计数）→ `/mobile/preview`（同机导入 = 全 replace、0 add）→ 错口令被拒
+  → `/mobile/share` 地址态（无口令）→ 本机真取包（`application/octet-stream` + `TLMB`）→ 状态切口令态
+  （地址消失、口令 32 位）→ 用口令解密 → 同地址第二次 404 → 重开分享走 `/mobile/fetch` → 关窗（`DELETE`）
+  后端口释放 → `/shutdown` 干净退出。**结果 15 项全绿**。
+- **抓到的真缺陷（已修）**：`/mobile/preview`、`/mobile/apply` 在**口令打错**时返回
+  `500 internal_error`——`mobile_import::open` 把 `BundleError` 擦成字符串，落到 `ApiFailure::from` 的
+  兜底分支。修法：`open` 改为保留类型 `BundleOpenError`（+`open_error_code`），接口层新增
+  `From<BundleOpenError>` → **400**，`code` 与手机门面 `MobileError::ImportRejected` 同一套词
+  （`auth_failed` / `not_a_bundle` / `newer_version` / `corrupted`）。顺带给「没有可导出的服务器」
+  与「没有找到局域网地址」两类**当前状态不满足**的失败补了 409（原先也是 500）。
+  单测 +2（`bundle_open_error_maps_to_400_with_a_code`、`empty_state_preconditions_map_to_409`），core 320。
+- **前端同批复核**：`pnpm test` 21 文件 / **179 项**全绿，`pnpm build`（vue-tsc + vite）通过。
+- **仍未验**：G-01 / G-02 / G-08 三个纯界面项（保存对话框、口令揭示与关窗拦截、五分钟自动关）与全部观感，
+  需要人点；G-09 的手机那一半随真机。`scripts/smoke-migration.ps1` 未并入 `verify.ps1`
+  （它要求本机有私网地址，放进 CI 可能因环境不同而假红；A5.2 统一收口时再决定）。
+
+## 2026-11-24 安卓端 A1.5：同一 WiFi 扫码导入（CameraX + ML Kit）
+
+- **结果**：导入页多了一条通道——「扫电脑上的二维码」：扫地址码 → 核心取包 → 扫口令码自动填入 →
+  自动解密 → 看差异确认。文件通道原样保留，两条通道共用同一套解密 / 合并实现。
+  外网恢复后（`dl.google.com` 直连 200）才具备拉取相机与条码依赖的条件，这也是本项从 2026-11-23
+  顺延下来的唯一原因。
+- **取包在核心**：`share_lan::fetch` 拆成 `fetch_bytes`（交出校验过的原始字节）+ `fetch`
+  （base64 包装，桌面 `/mobile/fetch` 用）；门面新增 `fetch_share_bundle(address) -> bytes`。
+  判据仍只有一份：私网 IPv4 / `/s/` 路径 / 5 秒 / 4 MB / `octet-stream` / `TLMB` 魔数。
+  附带好处：明文请求不经过 WebView，`usesCleartextTraffic="false"` 不会挡它。
+- **扫码界面**（`ui/import/ScanScreen.kt`）：CameraX 预览 + ML Kit QR 识别（只开 `FORMAT_QR_CODE`、
+  `KEEP_ONLY_LATEST`）；`onDispose` 解绑相机并关闭识别器，不在后台占地；相机权限被拒时给出
+  「授予相机权限」与文件通道提示。归类只做形状识别（`http://` 开头 = 地址；归一化后 32 位 = 口令），
+  扫错了留在页面继续扫。
+- **导入页接线**：扫码结果按类型填进「配置包」或「口令」；两者任一到齐**自动解密**
+  （同一组「包 + 口令」只试一次，换包或改口令才重试）；返回键先退扫码页，不会把关卡一起关掉。
+- **依赖**：`camera-camera2` / `camera-lifecycle` / `camera-view` 1.4.1、
+  `com.google.mlkit:barcode-scanning` 17.3.0（**bundled** 模型，国内 ROM 无 GMS 也能用）、
+  `lifecycle-runtime-compose` 2.8.3（`LocalLifecycleOwner` 新位置）。
+- **代价**：debug APK 15.47 → 27.11 MB（条码模型与 ML Kit 运行时随包）。
+- **门禁（2026-11-24）**：`cargo fmt --check` / `cargo clippy --workspace --all-targets -D warnings` /
+  `cargo test --workspace`（core 318、main 11、wake 18、protocol 26、mobile 3）/ `msocheck` 全绿；
+  `cargo ndk -t arm64-v8a build -p tl-mobile --release`、`gradlew :app:assembleDebug`（27.11 MB）与
+  `:app:assembleRelease`（未签名 24.37 MB）均通过。
+- **宿主端到端（代替真机的数据面验收）**：`tl-mobile` 单测 `facade_shares_and_fetches_over_lan` 用**真分享服务**
+  跑完手机那三步——绑本机私网地址起分享（地址态无口令）→ 门面 `fetch_share_bundle` 真发一次 HTTP 取回
+  `TLMB` 密文 → 取走后状态切口令态 → 用该口令 `preview_bundle` 解开并算出差异 → 同一地址第二次取包拿到
+  「已失效」。判据（私网 / `/s/` / 超时 / 体积 / 类型 / 魔数）与一次性 token 都在这条链上被真实执行过。
+- **真机待验**：`docs/TESTPLAN.md` 第十节 A-32…A-40 中只剩相机、权限、界面文案与观感，
+  以及 A-36…A-39 的错口令 / 扫错码 / 断网三条人机路径。
+
 ## 2026-11-23 配置迁移：文案不再限定「只给手机」
 
 - **起因**：用户指出「导出配置到文件」的说明写成「导出一个供手机导入的加密文件」——

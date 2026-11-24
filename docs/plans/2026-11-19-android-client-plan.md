@@ -425,8 +425,16 @@ fn replace(src: &Path, dst: &Path) -> std::io::Result<()> {
 >    不成立」一个结论，密码学上分不开是口令错还是被改了一个字节；分开报只是给用户假信息。
 >    界面文案：**「口令不对，或文件已损坏」**。`newer_version` / `not_a_bundle` / `corrupted` 仍各自独立。
 > 3. **包不带图标**：`BundleForward` 无 `icon`，手机磁贴用首字（首版压包体，后续加字段即可兼容）。
-> 4. **扫码通道未做**：需要 CameraX + ML Kit，本机外网不可达（直连与代理均 000）下不来依赖。
->    文件通道已可独立验收；扫码与局域网拉包留作下一步，接口与包格式不再变。
+> 4. **扫码通道顺延到 2026-11-24（已完成）**：2026-11-23 本机外网不可达（直连与代理均 000），
+>    相机与条码依赖下不来，先落文件通道；次日外网恢复后补上，接口与包格式如本节所定未变。
+> 5. **取包也放核心**（2026-11-24）：`share_lan::fetch` 拆成 `fetch_bytes` + `fetch`（base64 包装），
+>    门面导出 `fetch_share_bundle(address) -> bytes`。Kotlin 侧不写第二套 HTTP，
+>    「私网 / 5 秒 / 4 MB / octet-stream / TLMB」判据只有一份；明文请求不过 WebView，
+>    也就不受 `usesCleartextTraffic="false"` 影响。界面只做**形状识别**（`http://` = 地址、
+>    归一化 32 位 = 口令），扫错码留在扫码页继续扫。
+> 6. **ML Kit 用 bundled 变体**：`com.google.mlkit:barcode-scanning`（模型进 APK），
+>    不用需要 GMS 下载模型的 unbundled 版本——国内 ROM 多数没有 GMS。
+>    代价是 debug APK 15.47 → 27.11 MB。
 
 **Files:**
 - Create: `crates/tl-protocol/src/bundle.rs`（包内明文契约 + 预览/结果结构）
