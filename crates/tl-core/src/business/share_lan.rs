@@ -233,9 +233,12 @@ async fn serve_bundle(
         .into_response()
 }
 
-/// 从对方给的局域网地址取包。**校验在核心**：WebView 直接 fetch 会被 CORS 拦，
-/// 而且「只认私网 / 5 秒超时 / 4 MB 上限」这三条判据只该有一份。
-pub async fn fetch(address: &str) -> Result<MobileFetchResult> {
+/// 从对方给的局域网地址取包，交出**校验过的原始字节**。
+///
+/// **校验在核心**：WebView 直接 fetch 会被 CORS 拦，而且「只认私网 / 5 秒超时 / 4 MB 上限 /
+/// 只收 octet-stream / 开头必须是 TLMB」这几条判据只该有一份。桌面 API 与手机门面
+/// （扫码导入）都走这里，区别只是后者不做 base64。
+pub async fn fetch_bytes(address: &str) -> Result<Vec<u8>> {
     let endpoint = net_local::parse_http_endpoint(address).map_err(|e| anyhow!(e))?;
     if !endpoint.path.starts_with("/s/") {
         bail!("这不是分享地址（路径应为 /s/…）");
@@ -254,9 +257,15 @@ pub async fn fetch(address: &str) -> Result<MobileFetchResult> {
         bail!("这不是 Threadline 配置文件");
     }
 
+    Ok(response.body)
+}
+
+/// 桌面 API 用的形状：字节转 base64 走 JSON（WebView 读不了二进制）。
+pub async fn fetch(address: &str) -> Result<MobileFetchResult> {
+    let body = fetch_bytes(address).await?;
     Ok(MobileFetchResult {
-        bytes: response.body.len(),
-        data_base64: base64::engine::general_purpose::STANDARD.encode(&response.body),
+        bytes: body.len(),
+        data_base64: base64::engine::general_purpose::STANDARD.encode(&body),
     })
 }
 

@@ -58,4 +58,13 @@ dependencies {
     implementation(libs.compose.ui)
     implementation(libs.compose.ui.tooling.preview)
     implementation(libs.compose.material3)
+
+    // 扫码导入（A1.5）：相机预览 + 条码识别。只用 QR 一种码，识别器按格式过滤，
+    // 不引入整套 ML Kit（`barcode-scanning` 自带模型，APK 增重但离线可用）。
+    implementation(libs.androidx.camera.camera2)
+    implementation(libs.androidx.camera.lifecycle)
+    implementation(libs.androidx.camera.view)
+    implementation(libs.mlkit.barcode.scanning)
+    // `LocalLifecycleOwner` 已从 compose-ui 搬到 lifecycle-runtime-compose（相机绑生命周期要用）。
+    implementation(libs.androidx.lifecycle.runtime.compose)
 }

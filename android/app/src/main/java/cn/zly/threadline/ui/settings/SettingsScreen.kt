@@ -108,7 +108,7 @@ fun SettingsScreen(
                 Column {
                     SettingItem(
                         title = "导入配置",
-                        detail = "选 .tlmobile 文件 → 输口令 → 看差异再确认（扫码通道下一步接入）",
+                        detail = "扫电脑上的二维码，或选 .tlmobile 文件 → 输口令 → 看差异再确认",
                         onClick = onOpenImport,
                     )
                     HorizontalDivider(color = TlColors.Line)

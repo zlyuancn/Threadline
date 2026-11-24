@@ -3,6 +3,7 @@ package cn.zly.threadline.ui.import
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -29,6 +30,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,20 +58,15 @@ import uniffi.tl_mobile.BundlePreviewInfo
 import uniffi.tl_mobile.MobileException
 import java.io.ByteArrayOutputStream
 
-/** 手机配置包上限。核心解压后另有 8 MB 上限，这一层先挡掉误选的大文件。 */
-private const val MAX_BUNDLE_BYTES = 4 * 1024 * 1024
-
-/** 口令位数：电脑端固定生成 32 个 base32 字符，与是否含凭据无关。 */
-private const val PASSPHRASE_LEN = 32
-
 /**
- * 导入配置（A1.5，文件通道）。
+ * 导入配置（A1.5）：两条通道（同一 WiFi 扫码 / `.tlmobile` 文件）+ 一次口令 + 看差异再确认。
  *
- * 三步固定：选文件 → 输口令 → **看差异再确认**。中间任何一步失败都停在原地，
+ * 三步固定：取到包 → 给口令 → **看差异再确认**。中间任何一步失败都停在原地，
  * 不落半套配置；覆盖不可撤销，所以「确认」不是可跳过的一步。
  *
- * 解密与合并都在核心（`previewBundle` / `applyBundle`），这里只负责收集输入与显示。
- * 同一 WiFi 的扫码导入要相机与条码识别组件，留到下一步接入；**不做点了没反应的假按钮**。
+ * 解密与合并都在核心（`previewBundle` / `applyBundle`），取包也在核心
+ * （`fetchShareBundle`：只认私网地址、5 秒超时、4 MB 上限、只收 octet-stream、`TLMB` 魔数）。
+ * 界面只负责收集输入与显示，不自己判地址、不自己判格式。
  */
 @Composable
 fun ImportScreen(onClose: () -> Unit, onImported: () -> Unit) {
@@ -85,11 +82,14 @@ fun ImportScreen(onClose: () -> Unit, onImported: () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     var preview by remember { mutableStateOf<BundlePreviewInfo?>(null) }
     var applied by remember { mutableStateOf<BundleAppliedInfo?>(null) }
+    var scanning by remember { mutableStateOf(false) }
+    // 与 busy 分开：一个在等网络 / 文件选择器，一个在等口令与解密。
+    var fetching by remember { mutableStateOf(false) }
+    // 自动解密对同一组「包 + 口令」只试一次：口令错时不能每帧重试（换了包或口令才重试）。
+    var autoTried by remember { mutableStateOf<Pair<ByteArray, String>?>(null) }
 
     // 用户从二维码 / 微信 / 密码管理器搬过来的形态不可控：先在这里对齐核心的规范化口径。
-    val normalized = remember(passphrase) {
-        passphrase.filter { it.isLetterOrDigit() }.uppercase()
-    }
+    val normalized = remember(passphrase) { normalizePassphrase(passphrase) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -156,8 +156,70 @@ fun ImportScreen(onClose: () -> Unit, onImported: () -> Unit) {
         Unit
     }
 
+    // 两条通道谁先到都行：包与 32 位口令一齐就自动解密，用户不必再点一次「预览」。
+    LaunchedEffect(bytes, normalized) {
+        val data = bytes
+        val key = if (data == null) null else data to normalized
+        if (key != null &&
+            normalized.length == PASSPHRASE_LEN &&
+            preview == null &&
+            applied == null &&
+            autoTried != key
+        ) {
+            autoTried = key
+            runPreview()
+        }
+    }
+
+    // 扫码页开着时，系统返回键先退扫码，别把整个导入页一起关掉。
+    BackHandler(enabled = scanning) { scanning = false }
+
+    if (scanning) {
+        ScanScreen(
+            hasBundle = bytes != null,
+            onClose = { scanning = false },
+            onOutcome = { outcome ->
+                when (outcome) {
+                    is ScanOutcome.ShareAddress -> {
+                        scanning = false
+                        if (bytes != null) {
+                            error = "配置包已经取到了：接下来扫口令码，或手动粘口令"
+                        } else {
+                            scope.launch {
+                                fetching = true
+                                error = null
+                                preview = null
+                                applied = null
+                                try {
+                                    val data = CoreRepository.fetchShareBundle(outcome.url)
+                                    bytes = data
+                                    sizeBytes = data.size
+                                    fileName = "局域网分享"
+                                } catch (e: Throwable) {
+                                    error = describeFetchError(e)
+                                } finally {
+                                    fetching = false
+                                }
+                            }
+                        }
+                    }
+
+                    is ScanOutcome.Passphrase -> {
+                        scanning = false
+                        error = null
+                        passphrase = outcome.passphrase
+                    }
+
+                    // 扫错了：留在扫码页继续扫，提示由扫码页自己给。
+                    is ScanOutcome.Unknown -> Unit
+                }
+            },
+        )
+        return
+    }
+
     Column(modifier = Modifier.fillMaxSize().background(TlColors.Bg)) {
-        ScreenHeader(title = "导入配置", subtitle = "从电脑导出的 .tlmobile 文件") {
+        ScreenHeader(title = "导入配置", subtitle = "同一 WiFi 扫码，或选电脑导出的 .tlmobile 文件") {
             TextButton(onClick = onClose) {
                 Text("关闭", color = TlColors.Brand, fontSize = 14.sp)
             }
@@ -187,6 +249,8 @@ fun ImportScreen(onClose: () -> Unit, onImported: () -> Unit) {
                     revealed = reveal,
                     normalizedLength = normalized.length,
                     busy = busy,
+                    fetching = fetching,
+                    onScan = { scanning = true },
                     onPick = { picker.launch(arrayOf("*/*")) },
                     onPassphrase = { passphrase = it },
                     onToggleReveal = { reveal = !reveal },
@@ -212,29 +276,49 @@ private fun PickCard(
     revealed: Boolean,
     normalizedLength: Int,
     busy: Boolean,
+    fetching: Boolean,
+    onScan: () -> Unit,
     onPick: () -> Unit,
     onPassphrase: (String) -> Unit,
     onToggleReveal: () -> Unit,
     onPreview: () -> Unit,
 ) {
-    SectionTitle("1 · 选择文件")
+    val locked = busy || fetching
+
+    SectionTitle("1 · 取到配置包")
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = TlColors.Card),
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
-            OutlinedButton(onClick = onPick, enabled = !busy) {
-                Text(if (hasBytes) "换一个文件" else "选择 .tlmobile 文件")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Button(
+                    onClick = onScan,
+                    enabled = !locked,
+                    colors = ButtonDefaults.buttonColors(containerColor = TlColors.Brand),
+                ) {
+                    Text("扫电脑上的二维码")
+                }
+                Spacer(Modifier.size(10.dp))
+                OutlinedButton(onClick = onPick, enabled = !locked) {
+                    Text(if (hasBytes) "换文件" else "选文件")
+                }
             }
             Spacer(Modifier.height(8.dp))
             Text(
                 text = when {
-                    fileName == null -> "还没选文件"
+                    fetching -> "正在从电脑取包…"
+                    fileName == null -> "还没有配置包"
                     else -> "$fileName · ${formatSize(sizeBytes)}"
                 },
                 fontSize = 12.5.sp,
                 color = if (fileName == null) TlColors.Muted else TlColors.Ink,
+            )
+            Spacer(Modifier.height(6.dp))
+            Hint(
+                "两条路等价：同一 WiFi 下扫码（地址一次性有效，被取走后电脑会换成口令码），" +
+                    "或让对方把 .tlmobile 文件发给你（这条与网络无关）。",
             )
         }
     }
@@ -251,7 +335,7 @@ private fun PickCard(
                 onValueChange = onPassphrase,
                 label = { Text("口令（$PASSPHRASE_LEN 位）") },
                 singleLine = true,
-                enabled = !busy,
+                enabled = !locked,
                 visualTransformation = if (revealed) {
                     VisualTransformation.None
                 } else {
@@ -259,19 +343,25 @@ private fun PickCard(
                 },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 trailingIcon = {
-                    TextButton(onClick = onToggleReveal, enabled = !busy) {
+                    TextButton(onClick = onToggleReveal, enabled = !locked) {
                         Text(if (revealed) "隐藏" else "显示", fontSize = 12.sp)
                     }
                 },
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(6.dp))
-            Text(
-                text = "已输入 $normalizedLength / $PASSPHRASE_LEN 位（空格与连字符不计）",
-                fontSize = 12.sp,
-                color = if (normalizedLength == PASSPHRASE_LEN) TlColors.Ok else TlColors.Muted,
-            )
-            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "已输入 $normalizedLength / $PASSPHRASE_LEN 位（空格与连字符不计）",
+                    fontSize = 12.sp,
+                    color = if (normalizedLength == PASSPHRASE_LEN) TlColors.Ok else TlColors.Muted,
+                )
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = onScan, enabled = !locked) {
+                    Text("扫口令码填入", fontSize = 12.5.sp)
+                }
+            }
+            Spacer(Modifier.height(4.dp))
             Hint(
                 "口令在电脑上导出或分享配置时显示；带连字符、大小写混着粘都没关系。" +
                     "电脑上没记下来就只能重新导出——文件本身不含明文。",
@@ -288,7 +378,7 @@ private fun PickCard(
         Column(modifier = Modifier.padding(14.dp)) {
             Button(
                 onClick = onPreview,
-                enabled = !busy,
+                enabled = !locked,
                 colors = ButtonDefaults.buttonColors(containerColor = TlColors.Brand),
             ) {
                 if (busy) {
@@ -305,8 +395,8 @@ private fun PickCard(
             }
             Spacer(Modifier.height(10.dp))
             Hint(
-                "同一 WiFi 下扫电脑上的二维码导入要相机与条码识别组件，下一步接入；" +
-                    "当前版本先用文件通道（与网络无关）。",
+                "包与口令都齐了会自动解密（扫完码不用再点一下）；口令不对就停在原地，" +
+                    "不会写坏任何配置。",
             )
         }
     }
@@ -462,6 +552,16 @@ private fun describeImportError(e: Throwable): String = when (e) {
 
     else -> e.message ?: "导入失败"
 }
+
+/**
+ * 取包失败 → 人能读的话。
+ *
+ * 核心给的原因本身就可行动（不在局域网 / 对方没响应 / 地址已失效 / 内容不是配置包），
+ * 这里只在它没给原因时补一句，不覆盖它的判断。
+ */
+private fun describeFetchError(e: Throwable): String =
+    e.message?.takeIf { it.isNotBlank() }
+        ?: "取配置包失败：确认手机和电脑连的是同一个 WiFi，电脑上的分享窗口还开着。"
 
 /** 读选中的文件：先按 4 MB 上限挡住误选，内容对不对由核心判。 */
 private fun readBundle(context: Context, uri: Uri): Pair<String, ByteArray> {

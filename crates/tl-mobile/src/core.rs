@@ -381,6 +381,27 @@ pub fn apply_bundle(bytes: Vec<u8>, passphrase: String) -> Result<BundleAppliedI
     })
 }
 
+// ─────────────────────── 局域网取包（A1.5 扫码通道） ───────────────────────
+
+/// 从电脑给的局域网地址取回配置包（`http://192.168.x.x:port/s/<token>`）。
+///
+/// 判据全在核心 `share_lan::fetch_bytes`：只认私网 IPv4、路径必须是 `/s/…`、5 秒超时、
+/// 4 MB 上限、只收 `application/octet-stream`、开头必须是 `TLMB`。门面只把字节原样交给
+/// Kotlin——手机上再写一遍这些判据就会出现第二份口径。
+///
+/// 走核心而不是 Android 的 HTTP 客户端还有一个副作用：包体不经过 WebView，
+/// `usesCleartextTraffic="false"` 也不会挡这条局域网明文请求。
+#[uniffi::export]
+pub fn fetch_share_bundle(address: String) -> Result<Vec<u8>, MobileError> {
+    let handle = core()?;
+    handle
+        .runtime
+        .block_on(tl_core::business::share_lan::fetch_bytes(&address))
+        .map_err(|e| MobileError::Failed {
+            reason: e.to_string(),
+        })
+}
+
 /// 状态变更回调：核心内部广播（隧道状态、配置变化）统一转成一次 `changed()`。
 #[uniffi::export(callback_interface)]
 pub trait CoreListener: Send + Sync {
@@ -636,6 +657,67 @@ mod tests {
         assert!(after.iter().any(|s| s.id == "srv_office"));
         let tunnels_after = list_tunnels().expect("tunnels after import");
         assert!(tunnels_after.iter().any(|t| t.name == "监控"));
+
+        // ── 扫码通道的取包（A1.5）：判据在核心，门面只搬字节 ──
+        // 三种错地址都在发出网络请求之前就被拒，所以这条测试不依赖网络。
+        for address in [
+            "https://192.168.1.5:1234/s/token",
+            "http://8.8.8.8:1234/s/token",
+            "http://192.168.1.5:1234/other/token",
+        ] {
+            let failed = fetch_share_bundle(address.into()).expect_err(address);
+            assert!(
+                matches!(failed, MobileError::Failed { .. }),
+                "{address} 必须按 Failed 传出去：{failed}"
+            );
+        }
+
+        // ── 扫码通道端到端（宿主替代真机）：真分享服务 → 门面取包 → 口令 → 解密预览 ──
+        //
+        // 手机上「扫地址码 → 取包 → 扫口令码 → 自动解密」这条链，除了相机与界面，
+        // 全部是这里跑的这些调用。真机只剩相机权限、扫码识别与界面观感。
+        let handle = core().expect("core");
+        let started = handle
+            .runtime
+            .block_on(handle.services.share.start(&handle.services, false))
+            .expect("分享服务起不来：本机需要一个私网地址（192.168 / 10 / 172.16-31）");
+        assert!(
+            started.passphrase.is_none(),
+            "地址态屏幕上不能有口令（两段式）"
+        );
+        assert!(
+            started.address.starts_with("http://"),
+            "{}",
+            started.address
+        );
+
+        let fetched = fetch_share_bundle(started.address.clone()).expect("门面取包");
+        assert_eq!(&fetched[..4], b"TLMB", "取回来的必须是加密包");
+        assert!(fetched.len() > 32);
+
+        // 地址被取走一次 → 电脑端切口令态。手机上第二段扫的就是这个口令。
+        let flipped = handle.services.share.status();
+        let passphrase = flipped.passphrase.expect("口令态必须给口令");
+        let shared = preview_bundle(fetched, passphrase).expect("取回来的包必须能解开");
+        assert!(
+            shared
+                .added
+                .iter()
+                .chain(shared.replaced.iter())
+                .any(|name| name == "家里"),
+            "包里应有本机的服务器：{:?} / {:?}",
+            shared.added,
+            shared.replaced
+        );
+
+        // 一次性地址：再取一次要说「已失效」，不是让界面转圈。
+        let reused = fetch_share_bundle(started.address).expect_err("地址只能用一次");
+        let reason = reused.to_string();
+        assert!(
+            reason.contains("失效") || reason.contains("使用过"),
+            "复用地址应说明已失效：{reason}"
+        );
+        handle.services.share.stop();
 
         let _ = fs::remove_dir_all(&dir);
     }

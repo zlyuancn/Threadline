@@ -212,6 +212,15 @@ object CoreRepository {
     suspend fun applyBundle(bytes: ByteArray, passphrase: String): BundleAppliedInfo =
         withContext(Dispatchers.IO) { uniffi.tl_mobile.applyBundle(bytes, passphrase) }
 
+    /**
+     * 从电脑给的局域网地址取配置包（扫码通道）。
+     *
+     * 所有判据都在核心：只认私网 IPv4、路径 `/s/…`、5 秒超时、4 MB 上限、
+     * 只收 `application/octet-stream`、开头必须是 `TLMB`。这里只挪到 IO 线程。
+     */
+    suspend fun fetchShareBundle(address: String): ByteArray =
+        withContext(Dispatchers.IO) { uniffi.tl_mobile.fetchShareBundle(address) }
+
     private suspend fun refreshNow() {
         val snapshot = readCore(_state.value.dataDir)
         _state.update { it.merge(snapshot) }

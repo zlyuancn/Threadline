@@ -731,6 +731,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_tl_mobile_checksum_func_data_dir(
     ): Int
+    external fun uniffi_tl_mobile_checksum_func_fetch_share_bundle(
+    ): Int
     external fun uniffi_tl_mobile_checksum_func_init(
     ): Int
     external fun uniffi_tl_mobile_checksum_func_install_keystore(
@@ -812,6 +814,8 @@ internal object UniffiLib {
     external fun uniffi_tl_mobile_fn_func_apply_bundle(`bytes`: RustBuffer.ByValue,`passphrase`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_tl_mobile_fn_func_data_dir(uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_tl_mobile_fn_func_fetch_share_bundle(`address`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_tl_mobile_fn_func_init(`dataDir`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
@@ -959,6 +963,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_tl_mobile_checksum_func_data_dir() and 0xFFFF) != 10353) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_tl_mobile_checksum_func_fetch_share_bundle() and 0xFFFF) != 22659) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_tl_mobile_checksum_func_init() and 0xFFFF) != 46090) {
@@ -2760,6 +2767,28 @@ public object FfiConverterSequenceTypeTunnelInfo: FfiConverterRustBuffer<List<Tu
     UniffiLib.uniffi_tl_mobile_fn_func_data_dir(
     
         _status)
+}
+    )
+    }
+    
+
+        /**
+         * 从电脑给的局域网地址取回配置包（`http://192.168.x.x:port/s/<token>`）。
+         *
+         * 判据全在核心 `share_lan::fetch_bytes`：只认私网 IPv4、路径必须是 `/s/…`、5 秒超时、
+         * 4 MB 上限、只收 `application/octet-stream`、开头必须是 `TLMB`。门面只把字节原样交给
+         * Kotlin——手机上再写一遍这些判据就会出现第二份口径。
+         *
+         * 走核心而不是 Android 的 HTTP 客户端还有一个副作用：包体不经过 WebView，
+         * `usesCleartextTraffic="false"` 也不会挡这条局域网明文请求。
+         */
+    @Throws(MobileException::class) fun `fetchShareBundle`(`address`: kotlin.String): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    uniffiRustCallWithError(MobileException) { _status ->
+    UniffiLib.uniffi_tl_mobile_fn_func_fetch_share_bundle(
+    
+        
+        FfiConverterString.lower(`address`),_status)
 }
     )
     }
