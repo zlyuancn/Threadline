@@ -59,8 +59,6 @@ fn retire_legacy_data(dir: &std::path::Path) {
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    init_tracing();
-
     // 提权子命令必须最先分流：走到 create_dir_all / retire_legacy_data 会改名用户数据，
     // 也会在错误的数据目录里留下控制文件。
     if let Some(code) = hosts_sync_entry() {
@@ -80,27 +78,31 @@ async fn main() -> ExitCode {
         eprintln!("数据目录不可用（{}）：{e}", data_dir.display());
         return ExitCode::from(EXIT_DATA_DIR);
     }
-    // 新版把「凭据」收进隧道里，文件结构变了。用户确认不迁移：旧数据改名留档，重新开始。
-    retire_legacy_data(&data_dir);
 
     let log_dir = data_dir.join("logs");
     let _ = std::fs::create_dir_all(&log_dir);
+
+    // 一次性提权模式在装配日志之前：它们只活几十毫秒、结果靠文件与 stderr 回传，
+    // 不该以管理员/SYSTEM 身份在用户数据目录里留下核心日志文件。
+    if args.fix_acl {
+        return run_fix_acl_once(&data_dir);
+    }
+    if let Some(target) = args.autostart {
+        return run_autostart_once(&data_dir, &log_dir, target);
+    }
+
+    // 常驻核心：日志同时写 stdout 与 `logs/core-<本地日期>.log`。
+    // 目录不可写时 `logging` 自己降级为仅 stdout，不阻止核心启动。
+    tl_core::foundation::logging::init(&log_dir);
+
+    // 新版把「凭据」收进隧道里，文件结构变了。用户确认不迁移：旧数据改名留档，重新开始。
+    retire_legacy_data(&data_dir);
 
     // 老位置（ProgramData）的数据搬到公共目录；只搬缺失的文件。
     if let Ok(program_data) = std::env::var("ProgramData") {
         if !program_data.is_empty() {
             migrate_legacy_data(&data_dir, &PathBuf::from(program_data).join("threadline"));
         }
-    }
-
-    // 一次性提权模式：修配置目录的 ACL（管理员身份创建目录后，交互用户只有只读权限）。
-    if args.fix_acl {
-        return run_fix_acl_once(&data_dir);
-    }
-
-    // 一次性提权模式：只改注册层，绝不抢锁 / 绑端口 / 写 control.json。
-    if let Some(target) = args.autostart {
-        return run_autostart_once(&data_dir, &log_dir, target);
     }
 
     // 单实例：抢不到锁说明已有核心在跑（正常退出，不是错误）。
@@ -167,6 +169,7 @@ async fn main() -> ExitCode {
         port,
         run_mode = ?args.run_mode,
         identity = %runtime.process().identity,
+        log_dir = %log_dir.display(),
         "核心已启动"
     );
 
@@ -200,15 +203,6 @@ async fn main() -> ExitCode {
             ExitCode::from(EXIT_DATA_DIR)
         }
     }
-}
-
-fn init_tracing() {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
-        )
-        .init();
 }
 
 /// 当前 Windows 身份（用于发现契约与提权判定）。

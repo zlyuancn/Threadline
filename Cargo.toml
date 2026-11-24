@@ -51,6 +51,8 @@ windows-sys = { version = "0.59", features = [
     "Win32_Security_Cryptography",
     "Win32_Storage_FileSystem",
     "Win32_System_Threading",
+    # 日志行首用本地时间：GetLocalTime（`foundation::clock`）。
+    "Win32_System_SystemInformation",
 ] }
 
 tl-protocol = { path = "crates/tl-protocol" }

@@ -15,6 +15,7 @@ pub mod hosts;
 pub mod http_get;
 pub mod limiter;
 pub mod lock;
+pub mod logging;
 pub mod net_local;
 pub mod registry;
 pub mod retry;
