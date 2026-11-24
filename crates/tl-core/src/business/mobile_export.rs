@@ -149,6 +149,12 @@ pub fn document(
         servers: out_servers,
         credentials,
     };
+    tracing::info!(
+        servers = stats.servers,
+        forwards = stats.forwards,
+        credentials = stats.credentials,
+        "配置包已组装"
+    );
     Ok((document, stats))
 }
 

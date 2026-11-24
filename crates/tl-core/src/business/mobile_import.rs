@@ -68,7 +68,22 @@ pub fn open(req: &MobileBundleRequest) -> Result<BundleDocument, BundleOpenError
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(req.data_base64.as_bytes())
         .map_err(|_| BundleOpenError::NotBase64)?;
-    bundle_crypto::open(&bytes, &req.passphrase).map_err(BundleOpenError::Bundle)
+    match bundle_crypto::open(&bytes, &req.passphrase) {
+        Ok(doc) => {
+            // 口令与包体都不进日志，只记规模与结论。
+            tracing::info!(
+                servers = doc.servers.len(),
+                credentials = doc.credentials.len(),
+                "配置包已解密"
+            );
+            Ok(doc)
+        }
+        Err(err) => {
+            let err = BundleOpenError::Bundle(err);
+            tracing::warn!(code = open_error_code(&err), "配置包打开失败");
+            Err(err)
+        }
+    }
 }
 
 /// 解密后先算差异：**不改任何配置**。界面拿它做「新增 N / 覆盖 M / 保留 K」的确认页。
@@ -103,6 +118,14 @@ pub fn preview(services: &Services, doc: &BundleDocument) -> Result<BundlePrevie
             preview.kept.push(server.name.clone());
         }
     }
+    tracing::info!(
+        added = preview.added.len(),
+        replaced = preview.replaced.len(),
+        kept = preview.kept.len(),
+        disconnects = preview.disconnects.len(),
+        credentials = preview.credentials,
+        "配置包差异已算出"
+    );
     Ok(preview)
 }
 
@@ -225,10 +248,20 @@ pub async fn apply(services: &Arc<Services>, doc: BundleDocument) -> Result<Bund
     services.notify_changed();
 
     // 恢复放在最后：全部落盘完成后再拨号，中途失败不会留下半套配置。
+    let resumed = resume.len();
     for id in resume {
         let _ = services.resume_server(&id).await;
     }
 
+    tracing::info!(
+        added = result.added,
+        replaced = result.replaced,
+        kept = result.kept,
+        credentials = result.credentials,
+        renamed = result.renamed.len(),
+        resumed,
+        "配置包已应用"
+    );
     Ok(result)
 }
 

@@ -80,9 +80,12 @@ impl ShareLan {
         services: &Services,
         include_credentials: bool,
     ) -> Result<ShareStatus> {
-        let ip = net_local::private_ipv4().ok_or_else(|| {
-            anyhow!("没有找到局域网地址：请确认这台电脑已连上 WiFi 或网线（同一局域网）")
-        })?;
+        let Some(ip) = net_local::private_ipv4() else {
+            tracing::warn!("没有找到局域网地址，无法开始分享");
+            return Err(anyhow!(
+                "没有找到局域网地址：请确认这台电脑已连上 WiFi 或网线（同一局域网）"
+            ));
+        };
         self.start_with_ip(services, include_credentials, ip).await
     }
 
@@ -130,7 +133,7 @@ impl ShareLan {
         let (stop_tx, stop_rx) = oneshot::channel::<()>();
         let router = Router::new()
             .route("/s/{token}", get(serve_bundle))
-            .with_state(served);
+            .with_state(Arc::clone(&served));
         tokio::spawn(async move {
             let shutdown = async {
                 let _ = stop_rx.await;
@@ -144,6 +147,16 @@ impl ShareLan {
         });
 
         let address = format!("http://{ip}:{port}/s/{path_token}");
+        // 只记规模与地址主体：path token 拿到就能取包，不能进日志。
+        tracing::info!(
+            ip = %ip,
+            port,
+            bytes = served.bytes.len(),
+            servers = stats.servers,
+            forwards = stats.forwards,
+            credentials = stats.credentials,
+            "局域网分享已开始"
+        );
         let status = ShareStatus {
             active: true,
             phase: SharePhase::Address,
@@ -198,7 +211,12 @@ impl ShareLan {
         self.generation.fetch_add(1, Ordering::SeqCst);
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(mut session) = guard.take() {
-            tracing::debug!(token = %session.phase_token, "局域网分享已关闭");
+            // 不记 path token：它是取包的凭据，日志里只需要知道"关过一次"。
+            tracing::info!(
+                servers = session.stats.servers,
+                forwards = session.stats.forwards,
+                "局域网分享已关闭"
+            );
             if let Some(stop) = session.stop.take() {
                 let _ = stop.send(());
             }
@@ -213,11 +231,17 @@ async fn serve_bundle(
 ) -> Response {
     // 代数不符 = 这个会话已经被「重新生成」或关闭顶掉。
     if token != served.path_token || served.generation != served.current.load(Ordering::SeqCst) {
+        tracing::debug!(
+            generation = served.generation,
+            "分享地址已失效（重新生成或已关闭）"
+        );
         return (StatusCode::NOT_FOUND, "这个地址已失效").into_response();
     }
     if served.taken.swap(true, Ordering::SeqCst) {
+        tracing::info!("分享地址已被取用过一次，拒绝重复取包");
         return (StatusCode::NOT_FOUND, "这个地址已经被使用过").into_response();
     }
+    tracing::info!(bytes = served.bytes.len(), "配置包已被取走");
 
     (
         [
@@ -239,6 +263,31 @@ async fn serve_bundle(
 /// 只收 octet-stream / 开头必须是 TLMB」这几条判据只该有一份。桌面 API 与手机门面
 /// （扫码导入）都走这里，区别只是后者不做 base64。
 pub async fn fetch_bytes(address: &str) -> Result<Vec<u8>> {
+    let masked = mask_address(address);
+    match fetch_bytes_inner(address).await {
+        Ok(bytes) => {
+            tracing::info!(address = %masked, bytes = bytes.len(), "取包成功");
+            Ok(bytes)
+        }
+        Err(e) => {
+            tracing::warn!(address = %masked, reason = %e, "取包失败");
+            Err(e)
+        }
+    }
+}
+
+/// 地址里的 path token 拿到就能取包，日志与错误里只留 `http://ip:port/***`。
+fn mask_address(address: &str) -> String {
+    match address.split_once("://") {
+        Some((scheme, rest)) => {
+            let authority = rest.split('/').next().unwrap_or_default();
+            format!("{scheme}://{authority}/***")
+        }
+        None => "<无法解析的地址>".to_string(),
+    }
+}
+
+async fn fetch_bytes_inner(address: &str) -> Result<Vec<u8>> {
     let endpoint = net_local::parse_http_endpoint(address).map_err(|e| anyhow!(e))?;
     if !endpoint.path.starts_with("/s/") {
         bail!("这不是分享地址（路径应为 /s/…）");
@@ -478,5 +527,17 @@ mod tests {
                 "{address} → {text}"
             );
         }
+    }
+
+    /// 日志与错误里只能留地址主体：path token 拿到就能取包。
+    #[test]
+    fn log_address_masks_the_path_token() {
+        assert_eq!(
+            mask_address("http://192.168.1.5:8080/s/abc123"),
+            "http://192.168.1.5:8080/***"
+        );
+        let masked = mask_address("https://8.8.8.8:1234/other/token");
+        assert!(!masked.contains("token"), "路径里的秘密不能进日志：{masked}");
+        assert_eq!(mask_address("不是地址"), "<无法解析的地址>");
     }
 }
