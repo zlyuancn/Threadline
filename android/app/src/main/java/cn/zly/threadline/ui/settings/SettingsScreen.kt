@@ -40,14 +40,15 @@ import uniffi.tl_mobile.buildInfo
 /**
  * 设置页：网络位置、配置导入入口、诊断信息。
  *
- * A1.4 只摆出这些项并让它们如实反映状态；导入（A1.5）、日志导出（A4）尚未实现的地方
- * 明确写「未实现」，不做点了没反应的假按钮。
+ * 只摆出真实可用的项并如实反映状态；还没做的模块（内置浏览器、后台保活）在「关于」里
+ * 写明阶段，不做点了没反应的假按钮。
  */
 @Composable
 fun SettingsScreen(
     snapshot: CoreSnapshot,
     onSwitchMode: (EndpointMode) -> Unit,
     onOpenImport: () -> Unit,
+    onOpenLogs: () -> Unit,
     onRefresh: () -> Unit,
 ) {
     val coreVersion = remember { runCatching { buildInfo() }.getOrDefault("核心未加载") }
@@ -117,6 +118,21 @@ fun SettingsScreen(
                         detail = "重新拉一次服务器与服务列表",
                         onClick = onRefresh,
                     )
+                }
+            }
+
+            SectionTitle("诊断")
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = TlColors.Card),
+            ) {
+                Column {
+                    SettingItem(
+                        title = "日志",
+                        detail = "核心与 App 的运行记录，可查看、可导出成一个 txt",
+                        onClick = onOpenLogs,
+                    )
                     HorizontalDivider(color = TlColors.Line)
                     SettingItem(
                         title = "数据目录",
@@ -139,7 +155,7 @@ fun SettingsScreen(
                     Column(modifier = Modifier.padding(14.dp)) {
                         Hint(
                             "手机端只消费电脑端下发的配置：不新建服务器、不改凭据。" +
-                                "内置浏览器、前台保活与日志导出分别在 A3 / A4。",
+                                "内置浏览器与前台保活仍在 A3 / A4 的后续阶段。",
                         )
                     }
                 }

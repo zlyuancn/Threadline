@@ -1,8 +1,8 @@
 package cn.zly.threadline.core
 
 import android.content.Context
-import android.util.Log
 import cn.zly.threadline.BuildConfig
+import cn.zly.threadline.log.TlLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -109,13 +109,13 @@ object CoreRepository {
                 _state.update {
                     it.copy(loading = false, ready = true, error = null).merge(snapshot)
                 }
-                Log.i(TAG, "核心就绪：${snapshot.servers.size} 台服务器 / ${snapshot.tunnels.size} 条服务")
+                TlLog.i(TAG, "核心就绪：${snapshot.servers.size} 台服务器 / ${snapshot.tunnels.size} 条服务")
             } catch (e: Throwable) {
                 started.set(false)
                 _state.update {
                     it.copy(loading = false, ready = false, error = describe(e))
                 }
-                Log.e(TAG, "核心启动失败：${e.message}", e)
+                TlLog.e(TAG, "核心启动失败：${describe(e)}", e)
             }
         }
     }
@@ -130,6 +130,7 @@ object CoreRepository {
                     _state.update { it.merge(snapshot) }
                 }
             } catch (e: Throwable) {
+                TlLog.w(TAG, "刷新核心状态失败：${describe(e)}")
                 _state.update { it.copy(error = describe(e)) }
             } finally {
                 refreshing.set(false)
@@ -149,9 +150,12 @@ object CoreRepository {
         scope.launch {
             try {
                 val switched = setEndpointMode(mode.wire)
+                val failed = if (switched.failures.isEmpty()) "" else "，失败 ${switched.failures.size} 条"
+                TlLog.i(TAG, "切到「${mode.label}」：重连 ${switched.reconnected} 条$failed")
                 _state.update { it.copy(note = switchNote(switched)) }
                 refreshNow()
             } catch (e: Throwable) {
+                TlLog.w(TAG, "切换网络位置到「${mode.label}」失败：${describe(e)}")
                 _state.update { it.copy(error = describe(e)) }
             }
         }
@@ -162,8 +166,10 @@ object CoreRepository {
         scope.launch {
             try {
                 if (running) startTunnel(id) else stopTunnel(id)
+                TlLog.i(TAG, "服务 ${if (running) "启动" else "停止"}：$id")
                 refreshNow()
             } catch (e: Throwable) {
+                TlLog.w(TAG, "服务 ${if (running) "启动" else "停止"}失败：$id（${describe(e)}）")
                 _state.update { it.copy(error = describe(e)) }
             }
         }
@@ -184,8 +190,10 @@ object CoreRepository {
                 group.forEach { tunnel ->
                     if (allRunning) stopTunnel(tunnel.id) else startTunnel(tunnel.id)
                 }
+                TlLog.i(TAG, "会话批量${if (allRunning) "停止" else "启动"}：$serverId（${group.size} 条）")
                 refreshNow()
             } catch (e: Throwable) {
+                TlLog.w(TAG, "会话批量启停失败：$serverId（${describe(e)}）")
                 _state.update { it.copy(error = describe(e)) }
             }
         }
@@ -206,11 +214,31 @@ object CoreRepository {
      * 这里只负责挪到 IO 线程——Argon2id 在手机上要几百毫秒，放主线程会卡界面。
      */
     suspend fun previewBundle(bytes: ByteArray, passphrase: String): BundlePreviewInfo =
-        withContext(Dispatchers.IO) { uniffi.tl_mobile.previewBundle(bytes, passphrase) }
+        withContext(Dispatchers.IO) {
+            try {
+                uniffi.tl_mobile.previewBundle(bytes, passphrase)
+            } catch (e: Throwable) {
+                // 错的只是包/口令；日志里只记结论，不记口令本身。
+                TlLog.w(TAG, "配置包预览失败：${describe(e)}")
+                throw e
+            }
+        }
 
     /** 确认后落盘。成功后核心自己会推 `changed()`，列表随之重拉。 */
     suspend fun applyBundle(bytes: ByteArray, passphrase: String): BundleAppliedInfo =
-        withContext(Dispatchers.IO) { uniffi.tl_mobile.applyBundle(bytes, passphrase) }
+        withContext(Dispatchers.IO) {
+            try {
+                uniffi.tl_mobile.applyBundle(bytes, passphrase).also {
+                    TlLog.i(
+                        TAG,
+                        "配置包落盘：新增 ${it.added} / 覆盖 ${it.replaced} / 保留 ${it.kept}",
+                    )
+                }
+            } catch (e: Throwable) {
+                TlLog.w(TAG, "配置包落盘失败：${describe(e)}")
+                throw e
+            }
+        }
 
     /**
      * 从电脑给的局域网地址取配置包（扫码通道）。
@@ -219,7 +247,17 @@ object CoreRepository {
      * 只收 `application/octet-stream`、开头必须是 `TLMB`。这里只挪到 IO 线程。
      */
     suspend fun fetchShareBundle(address: String): ByteArray =
-        withContext(Dispatchers.IO) { uniffi.tl_mobile.fetchShareBundle(address) }
+        withContext(Dispatchers.IO) {
+            try {
+                uniffi.tl_mobile.fetchShareBundle(address).also {
+                    // 地址带一次性 token，绝不进日志（与核心同一红线）。
+                    TlLog.i(TAG, "局域网取包成功：${it.size} 字节")
+                }
+            } catch (e: Throwable) {
+                TlLog.w(TAG, "局域网取包失败：${describe(e)}")
+                throw e
+            }
+        }
 
     private suspend fun refreshNow() {
         val snapshot = readCore(_state.value.dataDir)

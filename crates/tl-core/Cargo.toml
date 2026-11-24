@@ -39,5 +39,10 @@ tower-http.workspace = true
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true
 
+[target.'cfg(target_os = "android")'.dependencies]
+# 安卓日志按本地日期切文件：用 bionic 的 localtime_r 取时区（等价桌面 GetLocalTime）。
+# 该 crate 早已在依赖树里（tokio / ring 的 unix 分支），这里只是把它提成直接依赖。
+libc = "0.2"
+
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }

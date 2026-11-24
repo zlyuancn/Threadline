@@ -216,7 +216,10 @@ pub fn init(data_dir: String) -> Result<(), MobileError> {
     std::fs::create_dir_all(&dir).map_err(|e| MobileError::Failed {
         reason: format!("数据目录不可用（{}）：{e}", dir.display()),
     })?;
+    // 安卓的 stdout 不接 logcat：核心日志只写文件，目录与桌面同一布局（`<data-dir>/logs`）。
+    tl_core::foundation::logging::init_file(&dir.join("logs"));
     let handle = CoreHandle::new(dir)?;
+    tracing::info!(dir = %handle.data_dir.display(), "核心已启动（安卓）");
     // 并发调 init 时后到的那个会被丢弃：它没有副作用（只是装配），不值得报错。
     let _ = CORE.set(Arc::new(handle));
     Ok(())
@@ -551,6 +554,17 @@ mod tests {
         .expect("write tunnels");
 
         init(dir.to_string_lossy().to_string()).expect("init");
+
+        // 安卓日志装配：核心日志落到 `<data-dir>/logs/core-<今天>.log`（本地日期）。
+        // 手机上没有 stdio 接管者，文件是唯一证据链，所以这一条必须在装配时就成立。
+        let now = tl_core::foundation::clock::now_local();
+        let log_name = tl_core::foundation::logging::file_name(now.year, now.month, now.day);
+        let log_text =
+            fs::read_to_string(dir.join("logs").join(&log_name)).expect("核心日志文件应已生成");
+        assert!(
+            log_text.contains("核心已启动"),
+            "启动行必须写进日志文件：{log_text}"
+        );
 
         let servers = list_servers().expect("list servers");
         let home = servers

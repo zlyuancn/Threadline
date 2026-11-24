@@ -47,6 +47,7 @@ fun AppScaffold(
     onToggleServer: (String) -> Unit,
     onToggleTunnel: (TunnelInfo, Boolean) -> Unit,
     onOpenImport: () -> Unit,
+    onOpenLogs: () -> Unit,
     onOpenApp: (TunnelInfo) -> Unit,
     onRefresh: () -> Unit,
 ) {
@@ -95,6 +96,7 @@ fun AppScaffold(
                     snapshot = snapshot,
                     onSwitchMode = onSwitchMode,
                     onOpenImport = onOpenImport,
+                    onOpenLogs = onOpenLogs,
                     onRefresh = onRefresh,
                 )
             }

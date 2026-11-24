@@ -19,6 +19,7 @@ use tracing_subscriber::fmt::time::FormatTime;
 use tracing_subscriber::fmt::writer::MakeWriter;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
+#[cfg(not(target_os = "android"))]
 use tracing_subscriber::EnvFilter;
 
 use crate::foundation::clock;
@@ -172,9 +173,30 @@ impl Write for DailyWriter {
     }
 }
 
+/// 只装配文件层：给「stdout 无人接管」的宿主用（安卓的 stdout 不接 logcat）。
+///
+/// 全局 subscriber 一个进程只能装一次，`try_init` 失败（已经装过）静默返回——
+/// 重复调 `init`（例如核心启动失败后重试）不该把宿主带崩。
+///
+/// 手机上没有 `RUST_LOG` 这类环境变量，用固定级别即可：**不引 `EnvFilter`**，
+/// 免得把它的正则引擎打进 APK（实测 arm64 `.so` 少约 0.9 MiB）。
+pub fn init_file(log_dir: &Path) {
+    let file_layer = tracing_subscriber::fmt::layer()
+        .with_ansi(false)
+        .with_timer(LogTime)
+        .with_writer(DailyWriter::new(log_dir));
+
+    let _ = tracing_subscriber::registry()
+        .with(tracing_subscriber::filter::LevelFilter::INFO)
+        .with(file_layer)
+        .try_init();
+}
+
 /// 装配 tracing：stdout + 按天文件，两级同一套时间格式与过滤条件。
 ///
 /// 文件侧失败不在这里报错——`DailyWriter` 自己会重试，最坏情况只剩 stdout。
+/// 只有桌面壳用它；安卓走 [`init_file`]（固定级别，不带 `EnvFilter`）。
+#[cfg(not(target_os = "android"))]
 pub fn init(log_dir: &Path) {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
 

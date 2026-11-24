@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  日志导出（A4）：只暴露 cacheDir/log-export/，分享时给系统一个临时可读的 content:// URI。
+  不把 filesDir 里其它文件（数据目录、凭据）暴露出去。
+-->
+<paths>
+    <cache-path name="log-export" path="log-export/" />
+</paths>

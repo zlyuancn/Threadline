@@ -1,6 +1,6 @@
 //! 拥有：时间戳格式化的纯实现（UTC ISO-8601 + 本地时间）。
 //! 提供：`now_iso8601` / `to_iso8601` / `now_local` / `now_local_text` / `today_days`。
-//! 允许调用：标准库与 Win32（只有本地时间需要 `GetLocalTime`，其它平台退回 UTC）。
+//! 允许调用：标准库、Win32（`GetLocalTime`）与 Android libc（`localtime_r`）；其余平台退回 UTC。
 //!
 //! 为什么自己写：只为了给 `control.json` / 观测指纹 / 日志写人类可读时间戳，
 //! 为此引入整个日期库不划算。算法是公开的 civil-from-days，已用已知时间点锁定测试。
@@ -53,8 +53,8 @@ pub struct LocalStamp {
 
 /// 当前本地时间。
 ///
-/// Windows 用 `GetLocalTime`（系统替你算好时区与夏令时）；其它平台没有可靠的
-/// 本地偏移来源，退回 UTC——这个产品的目标平台只有 Windows。
+/// Windows 用 `GetLocalTime`、Android 用 `localtime_r`（都是系统替你算好时区与夏令时）；
+/// 其它平台没有可靠的本地偏移来源，退回 UTC。
 #[cfg(windows)]
 pub fn now_local() -> LocalStamp {
     use windows_sys::Win32::Foundation::SYSTEMTIME;
@@ -84,6 +84,39 @@ pub fn now_local() -> LocalStamp {
 
 #[cfg(not(windows))]
 pub fn now_local() -> LocalStamp {
+    // 安卓的日志要按本地日期切文件：交给 bionic 的 `localtime_r` 算时区与夏令时，
+    // 与桌面 `GetLocalTime` 同一语义。失败（极罕见）再退回 UTC。
+    #[cfg(target_os = "android")]
+    if let Some(stamp) = android_local() {
+        return stamp;
+    }
+    utc_fallback()
+}
+
+#[cfg(target_os = "android")]
+fn android_local() -> Option<LocalStamp> {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as libc::time_t)
+        .ok()?;
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    // SAFETY: `localtime_r` 只写这个栈上的结构体，不保留指针。
+    if unsafe { libc::localtime_r(&secs, &mut tm) }.is_null() {
+        return None;
+    }
+    Some(LocalStamp {
+        year: tm.tm_year + 1900,
+        month: (tm.tm_mon + 1) as u32,
+        day: tm.tm_mday as u32,
+        hour: tm.tm_hour as u32,
+        minute: tm.tm_min as u32,
+        second: tm.tm_sec as u32,
+    })
+}
+
+/// 没有本地时区来源时的兜底：按 UTC 折算。
+#[cfg(not(windows))]
+fn utc_fallback() -> LocalStamp {
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)

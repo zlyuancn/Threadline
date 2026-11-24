@@ -67,4 +67,7 @@ dependencies {
     implementation(libs.mlkit.barcode.scanning)
     // `LocalLifecycleOwner` 已从 compose-ui 搬到 lifecycle-runtime-compose（相机绑生命周期要用）。
     implementation(libs.androidx.lifecycle.runtime.compose)
+
+    // 日志纯件（命名 / 7 天保留 / 尾部读取 / 合并导出）跑 JVM 单测：`gradlew :app:testDebugUnitTest`。
+    testImplementation(libs.junit)
 }

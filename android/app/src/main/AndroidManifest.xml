@@ -25,6 +25,17 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- 日志导出（A4）：只把 cacheDir/log-export/ 下的 txt 经系统分享发出去。 -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
         <!-- 仅 debug 包启用的自动化通道：小米的「USB 调试（安全设置）」要 SIM 卡，
              adb shell input 被 INJECT_EVENTS 拦死，无障碍是免 root 的替代路径。 -->
         <service

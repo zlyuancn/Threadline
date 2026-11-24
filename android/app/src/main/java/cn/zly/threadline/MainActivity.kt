@@ -18,6 +18,7 @@ import cn.zly.threadline.core.CoreRepository
 import cn.zly.threadline.core.CoreService
 import cn.zly.threadline.ui.AppScaffold
 import cn.zly.threadline.ui.import.ImportScreen
+import cn.zly.threadline.ui.logs.LogScreen
 import cn.zly.threadline.ui.theme.TlTheme
 
 /**
@@ -41,20 +42,25 @@ class MainActivity : ComponentActivity() {
             TlTheme {
                 val snapshot by CoreRepository.state.collectAsState()
                 var importing by rememberSaveable { mutableStateOf(false) }
+                var logsOpen by rememberSaveable { mutableStateOf(false) }
 
-                // 导入页按返回键先回列表，而不是直接退出 App。
-                BackHandler(enabled = importing) { importing = false }
+                // 子页面（导入 / 日志）按返回键先回主界面，而不是直接退出 App。
+                BackHandler(enabled = importing || logsOpen) {
+                    if (importing) importing = false else logsOpen = false
+                }
 
-                if (importing) {
-                    ImportScreen(
+                when {
+                    importing -> ImportScreen(
                         onClose = { importing = false },
                         onImported = {
                             importing = false
                             CoreRepository.refresh()
                         },
                     )
-                } else {
-                    AppScaffold(
+
+                    logsOpen -> LogScreen(onClose = { logsOpen = false })
+
+                    else -> AppScaffold(
                         snapshot = snapshot,
                         onSwitchMode = CoreRepository::switchEndpoint,
                         onToggleServer = CoreRepository::toggleServer,
@@ -62,6 +68,7 @@ class MainActivity : ComponentActivity() {
                             CoreRepository.setTunnelRunning(tunnel.id, running)
                         },
                         onOpenImport = { importing = true },
+                        onOpenLogs = { logsOpen = true },
                         onOpenApp = { toast("内置浏览器在 A3：点磁贴自动连隧道再进 WebView") },
                         onRefresh = CoreRepository::refresh,
                     )

@@ -10,8 +10,9 @@ import android.content.Intent
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import cn.zly.threadline.AppDirs
 import cn.zly.threadline.MainActivity
-import java.io.File
+import cn.zly.threadline.log.TlLog
 
 /**
  * 核心的前台服务：把 Rust 侧 `Services` 的装配与常驻交给系统托管。
@@ -29,8 +30,14 @@ class CoreService : Service() {
         super.onCreate()
         ensureChannel()
         startForeground(NOTIFICATION_ID, buildNotification())
+        TlLog.i(TAG, "核心前台服务启动")
         // 数据目录落在 App 私有空间：卸载即删，且不需要任何存储权限。
-        CoreRepository.start(File(filesDir, "core").absolutePath)
+        CoreRepository.start(AppDirs.dataDir(this).absolutePath)
+    }
+
+    override fun onDestroy() {
+        TlLog.i(TAG, "核心前台服务销毁")
+        super.onDestroy()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int =
@@ -65,6 +72,7 @@ class CoreService : Service() {
     }
 
     companion object {
+        private const val TAG = "Threadline"
         private const val CHANNEL_ID = "threadline.core"
         private const val NOTIFICATION_ID = 1
 
