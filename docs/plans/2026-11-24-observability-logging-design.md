@@ -1,0 +1,132 @@
+# 可观测性 / 日志（1+2+3）设计
+
+> 日期：2026-11-24 · 状态：已拍板（用户「你看着办」，按本文执行）
+> 来源待办：`docs/TODO.md`「可观测性 / 日志」第 1、2、3 项。第 4（界面拆分/导出）与第 5（安卓）本轮不做。
+
+## 1. 问题
+
+- `tl-core` 的 `tracing_subscriber::fmt().init()` 只写 stdout；`tl-wake::spawn_detached` 用
+  `DETACHED_PROCESS` 拉起核心、不接管输出，**核心日志全部丢弃**。
+- 核心全 crate 仅 9 处 `tracing`，隧道退避/重连、主机密钥、端口冲突、分享与取包、
+  配置包导入结果全无记录。
+- `agent.log` 行首是 unix 秒、无轮转、`webview: rendering=` 刷屏。
+
+结论：出故障时没有可查的证据链。
+
+## 2. 目标与非目标
+
+**目标**
+
+1. 核心日志按天落到 `%PUBLIC%\Threadline\logs\core-<YYYY-MM-DD>.log`（本地日期），保留 7 天。
+2. 隧道 / 分享 / 取包 / 配置包 / 4xx 的关键节点有记录，且**不含敏感信息**。
+3. `agent.log` 行首改本地时间、单文件 1 MB 轮转保留 3 份、`rendering` 降为 debug。
+
+**非目标（留在待办）**
+
+- 设置页「核心日志」拆来源与一键导出（第 4 项）。
+- 安卓端日志落文件与导出（第 5 项）。
+- 结构化 JSON 日志、日志级别热切换、日志上报。
+
+## 3. 决策：自写落盘，不引 `tracing-appender`
+
+`tracing-appender` 的日切按 **UTC 午夜**，本机是 UTC+8，日志会在早上 8 点才换文件；
+而本次要求就是「按本地时间排查」。为它再补时区覆盖不值得。
+
+自写层只需要三件事：按本地日期换文件、追加写、清理超期文件。项目已有
+`foundation::clock`（手写 civil-from-days）与 `foundation::http_get`（手写最小 GET）的先例，
+这一层约 120 行、核心逻辑可单测，比新增依赖更契合现有风格。
+
+## 4. 文件与时间契约
+
+| 项 | 取值 |
+|---|---|
+| 目录 | `<data-dir>/logs`（默认 `%PUBLIC%\Threadline\logs`，跟随 `--data-dir`） |
+| 文件名 | `core-<YYYY-MM-DD>.log`，日期为**本地日期**（Windows `GetLocalTime`） |
+| 行内时间 | `2026-11-24 13:05:12`（本地），`tracing` 自定义 `FormatTime` |
+| 保留 | 最近 7 个自然日（含今天）；打开新文件时清理一次 |
+| 级别 | 默认 `info`，`RUST_LOG` 可覆盖（沿用现有行为） |
+| 双写 | stdout + 文件；文件层 `with_ansi(false)` |
+| 失败 | 建目录/打开文件失败只降级为仅 stdout，不阻止核心启动 |
+| 并发 | 核心单实例锁保证同机只有一个核心进程；写句柄由 `Mutex` 串行化 |
+
+`--log-dir` 参数继续只做兼容（任务计划命令行里有它），日志位置恒为 `<data-dir>/logs`。
+
+`/logs` 接口与前端 `LogsView` **本轮不改**：它仍读 logs 目录里最新的文件。
+core.log 出现后「核心日志」可能读到核心日志本身，这是既有实现的结果，不扩大改动。
+
+## 5. 实现结构
+
+- 新增 `crates/tl-core/src/foundation/logging.rs`
+  - `daily_writer(dir: PathBuf) -> DailyWriter`：`MakeWriter` 工厂（`Arc` 内部状态可 clone）。
+  - `DailyWriter` 实现 `MakeWriter`；内部 `Mutex<State>` + `Write` 实现。
+  - 纯函数 `file_name(date: (i32, u32, u32)) -> String`、`expired(files, today, keep_days)`，
+    便于单测。
+  - 写入时比较缓存的「本地日」，变化就开新文件并清理超期文件；`write` 永远返回
+    `Ok(buf.len())`（写失败静默丢弃，日志不能反过来弄坏业务）。
+- `foundation/clock.rs` 增加：
+  - `now_local() -> LocalStamp { year, month, day, hour, minute, second }`
+    （Windows `GetLocalTime`；其它平台退回 UTC）。
+  - `now_local_text() -> "YYYY-MM-DD HH:MM:SS"`。
+- `crates/tl-core/src/main.rs`
+  - `init_tracing` 改为 `init_tracing(&log_dir)`，移到 `--data-dir` 解析与 logs 目录创建之后；
+    `hosts sync` / `--autostart` / `--fix-acl` 一次性入口仍在前面分流，只走 stderr。
+  - 用 `tracing_subscriber::registry()` 组合 EnvFilter + stdout 层 + 文件层。
+- `crates/tl-core/src/foundation/mod.rs` 导出 `logging`。
+
+## 6. 打点表
+
+红线（写在代码注释与本文）：**口令、密文、凭据明文、分享 path token、Bearer token 永不入日志**。
+分享地址只记 `ip:port` 与 `/s/***`。
+
+| 位置 | 级别 | 字段 |
+|---|---|---|
+| `tunnel_runner::start` | info | 转发 id/name、入口 `host:port`、目标 `host:port` |
+| `tunnel_runner::start` 失败 | warn | 原因（bind 失败 / 会话失败 / 隧道未启用） |
+| `tunnel_runner::stop` | info | 转发 id |
+| `listener_loop` 进入 Running | info | 转发 id |
+| `listener_loop` `NetworkFailed` | warn | 转发 id、原因、退避秒数 |
+| `listener_loop` `RetryExhausted` | error | 转发 id |
+| `listener_loop` `NeedsTrust` | warn | 转发 id、指纹（指纹不是秘密，界面也展示） |
+| `listener_loop` 入口 TLS 构造失败 | error | 转发 id、原因 |
+| `keeper_loop` 重连成功 | info | server id |
+| `keeper_loop` 退避 | warn | server id、等待秒数 |
+| `keeper_loop` 放弃（不可重试） | warn | server id、结局 |
+| `ensure_session` 成功 | info | server id、`host:port`、用户名 |
+| `ensure_session` 失败 | warn | server id、结局描述 |
+| `share_lan::start` 成功 | info | ip、端口、包字节数、servers/forwards/credentials 计数 |
+| `share_lan::start` 失败 | warn | 原因 |
+| `share_lan::stop` | info | 代数（**不再记 token**，现有该字段删除） |
+| `serve_bundle` 取走 | info | 成功一次 / 404 原因（失效、已用过） |
+| `fetch_bytes` | info / warn | 成功字节数 / 失败原因（地址脱敏） |
+| `mobile_import::preview` | info | 新增/覆盖/保留/断连计数 |
+| `mobile_import::apply` | info | 新增/覆盖/保留计数 |
+| `mobile_export::document` | info | servers/forwards/credentials 计数 |
+| 接口层中间件 | warn（401 为 debug） | `method`、`path`（不含 query）、`status` |
+
+## 7. agent.log
+
+- 行首 `[2026-11-24 13:05:12]`：`GetLocalTime`（`src-tauri` 加 `Win32_System_Time` feature）。
+- 轮转：写前检查 `agent.log` 大小 ≥ 1 MB → `agent.log.2` 删除、`.1 → .2`、`agent.log → .1`。
+- 降噪：`webview: rendering=` 走 `log_debug`（`THREADLINE_AGENT_DEBUG=1` 才写）；
+  `SetIsVisible failed` 等异常保持原级别。
+- 轮转与时间格式化抽成 `src-tauri/src/logfile.rs` 纯函数，配单测（不依赖 Tauri 运行时）。
+
+## 8. 验证
+
+1. 单测：`logging` 的文件名、过期判定、真实目录写入与跨日切换（注入假日期）；
+   `clock::now_local_text` 格式；`logfile` 的轮转与行首格式。
+2. 冒烟（PowerShell，临时 `--data-dir`，不碰用户配置）：
+   - 启动核心 → 等 `core-<今天>.log` 出现且含「核心已启动」；
+   - `POST /mobile/apply` 错口令 → 日志出现 `400`；
+   - 关闭核心 → 正常退出。
+3. `scripts/verify.ps1` 全绿（两套 workspace + 前端 + msocheck）。
+4. 人工：打开助手面板触发一次最小化/还原，确认 `agent.log` 行首是本地时间且
+   `rendering` 默认不再写入。
+
+## 9. 风险
+
+- **SYSTEM 与用户身份交替写同一文件**：`%PUBLIC%\Threadline` 的继承 ACE 允许 `INTERACTIVE: Modify`，
+  追加模式可写；若仍失败，写入器静默丢弃，不影响核心。
+- **日志体积**：保留 7 天 + `info` 级，正常使用每天几十 KB；打点刻意避开每次连接的数据面明细。
+- **重复记录**：接口层中间件与 `ApiFailure` 都有错误信息，本次只在中间件记一次，
+  `ApiFailure` 不再单独打点，避免双份。
