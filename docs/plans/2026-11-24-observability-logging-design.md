@@ -183,3 +183,61 @@
 3 秒轮询 in-flight 去重、删掉未使用的 `LogTail.name` 与重复的 `LogFiles` 类型定义。
 
 **非目标**：日志级别热切换、按关键字过滤、把历史文件打个 zip（txt 足够发微信/邮件）。
+
+## 11. 第 5 项：安卓日志落文件与导出（2026-11-24 追加）
+
+**现状**：安卓端 Rust 核心**没有装任何 tracing subscriber**——`tracing_subscriber::fmt().init()` 只在
+`tl-core/src/main.rs` 里，手机不跑这个二进制，于是核心全部打点被丢弃；Kotlin 侧只有 `android.util.Log`，
+日志只到 logcat，用户拿到手机后无法自己取证，也无法把日志发给别人。
+
+**目标**：手机上一个日志文件目录 + 设置页可查看、可导出一份 txt。
+
+### 文件与目录
+
+| 项 | 取值 |
+|---|---|
+| 目录 | `<data-dir>/logs`（`data-dir = filesDir/core`，即 `filesDir/core/logs`） |
+| 核心 | `core-YYYY-MM-DD.log`（沿用 `foundation::logging`，本地日期、保留 7 天） |
+| App | `mobile-YYYY-MM-DD.log`（Kotlin 写，本地日期、保留 7 天） |
+| 行首 | `YYYY-MM-DD HH:MM:SS`（本地），与桌面同一口径 |
+
+**与原 A4.3 的偏差**：计划里写的是 `filesDir/logs/mobile-YYYYMMDD.log`；改为与核心日志**同目录**。
+理由：导出要把两边合成一份，同目录只需扫一个地方，也避免「核心日志在 `core/` 下、App 日志在上一层」
+这种半年后没人记得的分叉。`filesDir/core` 本来就是 App 私有目录，边界没有变化。
+
+### 核心侧装配
+
+- 新增 `foundation::logging::init_file(log_dir)`：**只装文件层**（不装 stdout 层）。
+  安卓的 stdout 不接 logcat，双写没有收益；`try_init` 失败（已装过）静默返回，不 panic。
+- `tl-mobile::init` 在装配 `Services` 前调用它，并打一行 `核心已启动（安卓）`（与桌面同词）。
+  门面仍只做装配，不含任何判定规则。
+
+### 本地时间
+
+`clock::now_local()` 补 **Android 分支**：走 `libc::localtime_r`，由系统算好时区与夏令时
+（与 Windows 的 `GetLocalTime` 同一语义）。其它非 Windows 平台继续退回 UTC。
+不采用「Kotlin 把时区偏移传给 Rust」：多一个跨语言参数就多一处会漂移的口径，而 `localtime_r`
+正是系统给的标准答案。`libc` 只在 `cfg(target_os = "android")` 下引入（已在依赖树里）。
+
+### App 侧（Kotlin）
+
+- `log/LogFiles.kt`：**纯件**（不 import 任何 Android 类，可跑 JVM 单测）——
+  文件名、7 天清理、追加写、尾部读取、合并导出（顺序 / 分段 / 4 MB 截断标注）、文件名形状白名单。
+- `log/TlLog.kt`：Android 面门面（`i` / `w` / `e`），一行同时写 `mobile-*.log` 与 `android.util.Log`；
+  任何 IO 失败静默吞掉（日志坏不能反过来坏 App）。
+- 接线点（只记状态与结果，**不记口令、凭据明文、分享 token**）：
+  `TlApp` Keystore 桥安装失败；`CoreService` 启动 / 销毁；`CoreRepository` 核心就绪与失败、
+  切位置结果、单条服务启停失败、配置包预览 / 落盘失败、取包失败。
+
+### 查看与导出
+
+- 设置页新增「日志」→ 独立日志页：来源切换（核心 / App）、文件选择（日期降序，今天标「今天」）、
+  行数（200 / 1000 / 2000）、刷新、导出。
+- 读取只认形状白名单（`core-YYYY-MM-DD.log` / `mobile-YYYY-MM-DD.log`，纯文件名），
+  只读**尾部 256 KB** 再取最后 N 行（与桌面同口径）；页面可见时 3 秒刷新一次。
+- 导出 = 全部保留日志合并成一个 txt：**先核心（日期升序）再 App（日期升序）**，
+  每段前 `===== 文件名 =====`，单文件超 **4 MB** 截断并标注；产物落 `cacheDir/log-export/`，
+  经 `FileProvider` 走系统分享（微信 / 邮件 / 文件），**不发网络**；
+  文件名 `threadline-logs-<YYYYMMDD-HHMMSS>.txt`，目录为空时报「没有可导出的日志」。
+
+**非目标**：`android_logger` 桥（Rust → logcat）、日志级别热切换、上传、zip、按关键字过滤。

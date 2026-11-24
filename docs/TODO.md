@@ -218,17 +218,6 @@ C 档（DNS 劫持）留后续。技术栈：Kotlin + Compose + Rust 共享核�
       收起的是：协议三种模式、域名会写 hosts、头改写具体改什么、端口建议 443/80、图标会压到 128px。
 - [ ] 观感点检：折叠区高度、标题栏对比度、窄屏下摘要是否被截断、气泡在弹窗边缘是否翻边。
 
-### 可观测性 / 日志（第 1–4 项 2026-11-24 完成，剩安卓）
-
-> 设计与计划：`docs/plans/2026-11-24-observability-logging-design.md`、`-plan.md`；收口记录见 `DONE.md`。
-> 第 1–3 项已落地：核心日志写 `logs/core-<YYYY-MM-DD>.log`（本地日期，保留 7 天，写失败降级为仅 stdout）、
-> 隧道 / 分享 / 取包 / 配置包 / 4xx 有打点（口令、密文、分享 token、Bearer token 不入日志）、
-> `agent.log` 行首本地时间并按 1 MB 轮转保留 3 份、`rendering` 降为 debug。
-> 第 4 项（同日完成）：日志页拆「核心 / 助手」两个来源 + 一键导出（全部保留日志合并成一个 txt，
-> 系统保存框）；读取与导出由助手直接读 `logs/`（核心起不来也能导），核心 `/logs` 同时改为只认 `core-*.log`。
-
-- [ ] **5. 安卓**：`android_logger` 或写应用内文件 + A4 的日志导出一起做。
-
 ### 体验与健壮性（可自行推进）
 
 - [ ] 打开通道超时（现固定 10s）做成可配置：慢速网络下需要更长。
@@ -439,14 +428,19 @@ C 档（DNS 劫持）留后续。技术栈：Kotlin + Compose + Rust 共享核�
   四条冒烟脚本（`smoke.ps1` 控制面、`smoke-agent.ps1` 托盘与单实例、`smoke-migration.ps1` 配置迁移端到端
   ——15 项、`smoke-logging.ps1` 日志落盘 / 4xx 打点 / `/logs` 只读核心日志——6 项；都起临时核心、
   不碰用户配置、App 开着也能跑）——`smoke-wake.ps1` 已随两进程改造删除。
-  **界面点检未做**：日志页只剩 4 件系统集成层小事要人点（TESTPLAN 第十二节末段）——
+  **界面点检未做**：桌面日志页只剩 4 件系统集成层小事要人点（TESTPLAN 第十二节末段）——
   核心/助手两侧的规则已由单测与冒烟覆盖，不用重跑。
+  安卓侧（2026-11-24 手动跑，未进门禁）：Kotlin JVM 单测 **12 项**（日志纯件）、
+  `cargo ndk -t arm64-v8a` 交叉编译、`assembleDebug` **28.38 MiB** / `assembleRelease` **24.76 MiB**（后者未签名）；
+  arm64 `libtl_mobile.so` 8.01 → **10.39 MiB**（核心日志装配真正链接了 `tracing-subscriber` 的 fmt；
+  改用 `LevelFilter` 替 `EnvFilter` 已省约 0.9 MiB，A5 可继续收）。
   NSIS 安装包已产出并**实际安装过一次**（`%LOCALAPPDATA%\Threadline\`，两 exe + uninstall）。
 - **已真机验证**：真实 sshd 打通并跑通数据面（T-01）；主机密钥确认 → 信任 → 重新启动的完整用户流程。
 - **未做**：断线恢复与 keepalive 失效（T-06/T-09）、UAC 自启实测、零登录会话实测、卸载残留检查、
   本机程序接域名的真机链路。
 - **下一步**：安卓端 **A1 代码侧全部落地**——A0（真机通过）、A1.0 / A1.2 / A1.3 / A1.4、
-  **A1.5 两条通道**（文件 2026-11-23、扫码 2026-11-24）、**A1.6 桌面端「配置迁移」**（2026-11-23）。
+  **A1.5 两条通道**（文件 2026-11-23、扫码 2026-11-24）、**A1.6 桌面端「配置迁移」**（2026-11-23）；
+  **A4.3 日志（2026-11-24）也已落地**（见下方「可观测性」段）。
   A1.5 的形态：文件（`.tlmobile`）或同一 WiFi 扫码取包 → 32 位口令 → 核心解密算差异 →
   确认页 → 按 `server_id` 作用域替换落盘；解密与合并都在 `tl-core`（`foundation/bundle.rs` +
   `business/mobile_import.rs`），取包也在核心（`share_lan::fetch_bytes`，门面只映射字节），
@@ -462,7 +456,7 @@ C 档（DNS 劫持）留后续。技术栈：Kotlin + Compose + Rust 共享核�
   与第十节（导入两条通道，A-20…A-40）点检。**本机当前无设备在线**（`adb devices` 空）。
   spike 的裸表单（`SpikeActivity` / `WebSpikeActivity`）只是验证工具，不得当作产品界面依据。
   桌面侧并行先解决"安全软件白名单"（否则面板无法连外部 SSH），其余按「待办」逐条验证。
-- **可观测性 / 日志（2026-11-24 第 1–4 项已落地，剩 ⑤安卓日志）**：① 核心日志落盘——自写
+- **可观测性 / 日志（2026-11-24 五项全部落地）**：① 核心日志落盘——自写
   `foundation::logging`（本地日期 `core-<YYYY-MM-DD>.log`，保留 7 天，stdout 双写，写失败静默降级）；
   ② 关键操作打点（隧道启停/退避/重连/主机密钥、分享与取包、配置包 open/preview/apply、接口层 ≥400
   ——路径不含 query）；③ `agent.log` 行首本地时间、1 MB 轮转保留 3 份、`rendering` 降为 debug
@@ -470,12 +464,30 @@ C 档（DNS 劫持）留后续。技术栈：Kotlin + Compose + Rust 共享核�
   + 一键导出（全部保留日志合并为 `threadline-logs-<时间戳>.txt`，系统保存框）。读取与导出由助手直接读
   `<data-dir>/logs`（**核心起不来也能导**），核心 `/logs` 改为只认 `core-*.log`，不再误把 `agent.log` 当核心日志。
   冒烟：`scripts/smoke-logging.ps1`（6 项，含 `/logs` 只读核心日志）。
-- **门禁范围提醒**：安卓端目前只验 `gradlew :app:assembleDebug` / `:app:assembleRelease`（后者未签名），
-  Gradle 与 msocheck-for-Kotlin 尚未进 `scripts/verify.ps1`（A5.2）；改安卓代码时不要误以为 `verify.ps1` 覆盖了它。
+  **⑤ 安卓（同日落地）**：核心在 `tl_mobile::init` 装只写文件的 tracing（`logging::init_file`，固定 info，
+  目录 `<data-dir>/logs`）；`clock::now_local()` 的安卓分支走 `localtime_r`（系统时区，日志按本地日期切）；
+  App 侧 `mobile-YYYY-MM-DD.log` 与核心同目录（`LogFiles` 纯件 + `TlLog`，7 天保留、写失败吞掉）；
+  设置 → 诊断 → 日志页：核心 / App 双来源、文件 / 行数、3 秒刷新、导出一份 txt
+  （核心旧→新 + App 旧→新，每段 `===== 文件名 =====`，单文件 4 MB 截断），落 `cacheDir/log-export/`
+  经 FileProvider 走系统分享。真机点检见 `docs/TESTPLAN.md` 第十三节 A-41…A-47。
+- **门禁范围提醒**：安卓端目前只验 `gradlew :app:testDebugUnitTest`（日志纯件 12 项）/
+  `:app:assembleDebug` / `:app:assembleRelease`（后者未签名），Gradle 与 msocheck-for-Kotlin
+  尚未进 `scripts/verify.ps1`（A5.2）；改安卓代码时不要误以为 `verify.ps1` 覆盖了它。
 - **门禁偶发（待观察）**：2026-11-24 一次 `cargo test --workspace` 报 core「317 通过 / 1 失败」，
   随后连跑 9 次（含 6 次单跑 `tl-core`）全绿，未复现；怀疑并行端口 / 时序。再现时把失败测试名与
   日志（`tmp/logs/`）补进本条，别当没事发生。
 - **拍板记录**：
+  - 2026-11-24：**安卓日志与核心同目录、核心日志只写文件**——安卓端核心没有 stdout 接管者
+    （`fmt().init()` 只在桌面 `main.rs` 里），所以 `tl_mobile::init` 调 `logging::init_file` 只装文件层；
+    目录用 `<data-dir>/logs`（`filesDir/core/logs`），App 侧写 `mobile-YYYY-MM-DD.log`，与原 A4.3 计划里的
+    `filesDir/logs/mobile-YYYYMMDD.log` 不同——导出要合成一份，同目录只需扫一处。核心日志级别固定 `INFO`、
+    **不引 `EnvFilter`**（手机没有 `RUST_LOG`，正则会把 .so 撑大约 0.9 MiB）。安卓本地时间走
+    `libc::localtime_r`（等价桌面 `GetLocalTime`），不走「Kotlin 传时区偏移」——少一处会漂移的跨语言口径。
+    设计 `docs/plans/2026-11-24-observability-logging-design.md` §11。
+  - 2026-11-24：**安卓日志导出走系统分享，不做 zip / 上传**——合并规则与桌面一致（核心旧→新、App 旧→新、
+    每段 `===== 文件名 =====`、单文件 4 MB 截断），产物落 `cacheDir/log-export/`，经 `FileProvider`
+    走 `ACTION_SEND`（微信 / 邮件 / 文件），不发网络、不申请存储权限。日志页读取与导出都不经过核心：
+    核心起不来时正是最需要日志的时候。
   - 2026-11-24：**日志落盘自写、不引 `tracing-appender`**——官方 crate 的日切按 **UTC 午夜**，
     本机 UTC+8 要到早上 8 点才换文件，与「按本地时间排查」的目标直接冲突。改为
     `foundation::logging`：本地日期文件名、按天切、保留 7 天、写失败静默降级为仅 stdout；时间戳统一用

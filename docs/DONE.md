@@ -2,6 +2,40 @@
 
 > 只增不改。收口时从 `TODO.md` 整条搬入，带完成日期、门禁结果与详情指针。
 
+## 2026-11-24 可观测性 / 日志（待办第 5 项：安卓端落文件与导出）
+
+- **起因**：安卓端 Rust 核心**没有装任何 tracing subscriber**——`tracing_subscriber::fmt().init()` 只在
+  `tl-core/src/main.rs`，而手机不跑这个二进制，于是核心全部打点被丢弃；Kotlin 侧只有 logcat，
+  用户拿到手机后无法自己取证，也无法把日志发给别人。
+- **核心侧装配**：新增 `foundation::logging::init_file(log_dir)`（只装文件层，`try_init` 静默，
+  重复 `init` 不 panic）；`tl_mobile::init` 建目录后调用它，再装配 `Services`，并打一行
+  `核心已启动（安卓）`。文件是 `<data-dir>/logs/core-YYYY-MM-DD.log`（本地日期、保留 7 天），
+  与桌面同一套 `DailyWriter`。
+- **本地时间**：`clock::now_local()` 补 Android 分支，走 `libc::localtime_r`（系统时区与夏令时，
+  等价桌面 `GetLocalTime`），失败退回 UTC；`libc` 只在 `cfg(target_os = "android")` 下提成直接依赖。
+  `logging::init`（stdout + 文件）在安卓不编译，桌面不受影响。
+- **App 侧**：`AppDirs` 收敛 `filesDir/core` 与 `logs/` 口径；`log/LogFiles.kt` 是纯件
+  （命名 / 形状白名单 / 7 天清理 / 追加写 / 尾部 256 KB 读取 / 合并导出 / 4 MB 截断），
+  `log/TlLog.kt` 一行同时写 `mobile-YYYY-MM-DD.log` 与 logcat、IO 失败静默吞掉。
+  打点：App 进程启动、Keystore 桥安装失败、前台服务起停、核心就绪 / 启动失败、切网络位置、
+  单条与批量启停、配置包预览 / 落盘、局域网取包（**不记地址 token**，地址带一次性口令）。
+- **界面**：设置 → 诊断 → 日志页——核心 / App 双来源、文件（日期降序，今天标注）、
+  行数 200 / 1000 / 2000、刷新、导出；内容等宽可选中、3 秒轮询（只读尾部，不整读）。
+  导出 = 核心（旧→新）+ App（旧→新）合并一份 txt，每段 `===== 文件名 =====`，
+  落 `cacheDir/log-export/threadline-logs-<时间戳>.txt`，经 `FileProvider` 走系统分享；
+  没有日志时提示「没有可导出的日志」且不产生空文件。**读取与导出都不经过核心**
+  （核心起不来时最需要日志）。
+- **验证**：Kotlin JVM 单测 **12 项**（命名 / 白名单 / 7 天保留 / 尾部半行 / 合并顺序 /
+  截断标注 / 空目录不建文件 / 导出名）；`tl-mobile` 宿主测试追加断言
+  「`<data-dir>/logs/core-<今天>.log` 含启动行」；`cargo fmt` / `clippy -D warnings` / `cargo test` 绿；
+  `cargo ndk -t arm64-v8a` 交叉编译通过；`gradlew :app:testDebugUnitTest`、`:app:assembleDebug`
+  （28.38 MiB）、`:app:assembleRelease`（24.76 MiB，未签名）通过。
+- **体积**：arm64 `.so` 8.01 → 10.39 MiB（`tracing-subscriber` 的 fmt 第一次被真正链接）。
+  中途用 `LevelFilter` 替掉 `EnvFilter` 省了约 0.9 MiB；剩余属 fmt 管线本身，A5 收体积时
+  可再评估关掉 `tracing-subscriber` 默认特性。
+- **仍未做**：真机点检（TESTPLAN 第十三节 A-41…A-47：核心 / App 文件、本地时间、7 天保留、
+  日志页切换、系统分享、敏感信息不入日志）；Gradle 与 msocheck-for-Kotlin 进 `verify.ps1` 仍属 A5.2。
+
 ## 2026-11-24 可观测性 / 日志（待办第 4 项：界面双来源与一键导出）
 
 - **起因**：上一批留的第 4 项。旧「核心日志」读 `logs/` 里**最新修改**的文件，而 `agent.log` 往往更新，

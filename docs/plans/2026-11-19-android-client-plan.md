@@ -640,6 +640,24 @@ key  = Argon2id(口令, salt, m=64MiB, t=3)
 **Step 1**：`filesDir/logs/mobile-YYYYMMDD.log`，设置页「导出」走 `FileProvider`（不发网络）。
 **Step 2：Commit** — `feat(android): survive backgrounding and export logs`
 
+**A4.3 执行记录（2026-11-24，与可观测性第 5 项同批）**
+
+- **落盘位置改为 `<data-dir>/logs`**（`filesDir/core/logs`），核心写 `core-YYYY-MM-DD.log`、
+  App 写 `mobile-YYYY-MM-DD.log`，与桌面同一布局；原计划的 `filesDir/logs/mobile-YYYYMMDD.log`
+  作废——导出要合成一份，同目录只需扫一处。设计见
+  `2026-11-24-observability-logging-design.md` §11。
+- **核心日志此前在安卓上全部丢失**：`tl-core` 的 tracing 只在桌面 `main.rs` 装配，手机不跑它。
+  现在 `tl_mobile::init` 调 `foundation::logging::init_file`（只写文件、固定 info 级别），
+  `clock::now_local()` 的安卓分支走 `libc::localtime_r`（本地日期切文件）。
+- **App 侧**：`log/LogFiles.kt`（纯件，12 项 JVM 单测）+ `log/TlLog.kt`（文件 + logcat，
+  IO 失败吞掉）；`AppDirs` 收敛目录口径。
+- **界面**：设置 → 诊断 → 日志页（核心 / App 双来源、文件 / 行数、3 秒刷新、导出），
+  导出合并成一份 txt 经 FileProvider 系统分享；无日志时明确提示、不产生空文件。
+- **验证**：`cargo ndk -t arm64-v8a` 通过；`gradlew :app:testDebugUnitTest` 12 项、
+  `:app:assembleDebug` 28.38 MiB、`:app:assembleRelease` 24.76 MiB（未签名）；
+  arm64 `.so` 8.01 → 10.39 MiB（tracing-subscriber 首次真正链接，A5 可再收）。
+- **待真机**：TESTPLAN 第十三节 A-41…A-47。
+
 ---
 
 ## 阶段 A5：门禁与验收

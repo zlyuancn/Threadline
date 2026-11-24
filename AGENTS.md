@@ -85,6 +85,7 @@ B0–B6 已完成并可运行：
 - 启动编排：`tl_wake::ensure_core()`（探测 → 按注册层分流拉起 → 等就绪），由助手调用。
 - 本机门禁全绿（core 333 + main 11 + wake 18 + protocol 26 + mobile 3 + agent 20、前端 22 文件 / 185 项、
   msocheck 44、clippy + fmt + 前端构建）；四条冒烟脚本全绿；NSIS 安装包已产出。
+  安卓侧手动验（未进门禁）：Kotlin JVM 12 项（日志纯件）、`assembleDebug` / `assembleRelease` 通过。
 
 剩余 B7 全部是真机验证（真实 SSH 服务器转发、UAC 自启、零登录会话、安装器实装）。
 
@@ -93,9 +94,9 @@ B0–B6 已完成并可运行：
 技术路线成立，**不退 `aws-lc-rs`、不翻案 sshj**。设计文档已于 2026-11-23 修订（术语「服务器/隧道/应用」三层、
 首屏=应用磁贴、首次接入=二维码带凭据、网络位置二态、配置迁移 4 个动作）；**A1.0（协议双入口 + 桌面侧
 「内网 ⇄ 外网」开关与表单两条入口）、A1.2（`tl-mobile` 门面持 `Services`，导出列表 / 启停 / 切位置 / 订阅）、
-A1.3（Keystore 桥：核心只经 `KeystoreBridge` 转发、没有桥就报错；Kotlin `KeystoreCipherImpl` 持主密钥）已落地**。
-下一步：A1.4 Compose 骨架（`CoreService` 里 `installKeystore` → `init`，3 个 tab，`subscribe` → `StateFlow`）
-→ A1.5 导入通道。进度见 `docs/TODO.md`「待办 → 安卓端」。
+A1.3（Keystore 桥：核心只经 `KeystoreBridge` 转发、没有桥就报错；Kotlin `KeystoreCipherImpl` 持主密钥）、
+A1.4（Compose 骨架）、A1.5（导入两条通道）、A1.6（桌面端配置迁移）、A4.3（安卓日志落文件与导出）均已落地**。
+下一步只剩**真机点检**（导入两条通道、扫码、界面骨架、日志 A-41…A-47）。进度见 `docs/TODO.md`「待办 → 安卓端」。
 
 注意：`android/` 里的 `SpikeActivity` / `WebSpikeActivity` 是**验证工具，不是产品界面**，
 裸表单刻意暴露实现细节（监听地址、远端目标、指纹框），不得作为 UI 依据。
