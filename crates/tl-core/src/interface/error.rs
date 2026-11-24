@@ -87,6 +87,10 @@ impl From<anyhow::Error> for ApiFailure {
             // 与当前状态冲突**，属于 409；报成 500 会让界面以为核心出了故障。
             || message.contains("不允许")
             || message.contains("正在运行")
+            // 「没有可导出的服务器」「没有找到局域网地址」是**当前状态**不满足，
+            // 不是核心坏了：用户关掉对话框、先建一台服务器就能重来。
+            || message.contains("没有可导出")
+            || message.contains("没有找到局域网地址")
         {
             StatusCode::CONFLICT
         } else {
@@ -96,6 +100,20 @@ impl From<anyhow::Error> for ApiFailure {
             status,
             body: ErrorBody::new(code_for(status), message, None),
         }
+    }
+}
+
+/// 配置包打不开 → **400**，不是 500。
+///
+/// 口令打错、选的不是 `.tlmobile`、包来自更新的版本，全是**用户侧**输入问题；
+/// 报 500 会让界面与用户都以为核心出了故障（沿用上面「报成 500 会让界面以为核心出故障」的判据）。
+/// `code` 与手机门面 `MobileError::ImportRejected` 同一套词，两侧日志能对上。
+impl From<crate::business::mobile_import::BundleOpenError> for ApiFailure {
+    fn from(err: crate::business::mobile_import::BundleOpenError) -> Self {
+        Self::bad_request(
+            crate::business::mobile_import::open_error_code(&err),
+            err.to_string(),
+        )
     }
 }
 
@@ -143,6 +161,47 @@ mod tests {
     fn unknown_message_falls_back_to_500() {
         let f: ApiFailure = anyhow::anyhow!("磁盘忽然消失").into();
         assert_eq!(f.status, StatusCode::INTERNAL_SERVER_ERROR);
+    }
+
+    /// 口令打错是用户输入问题：必须是 400 + `auth_failed`，不能是 500。
+    /// （桌面端真核心端到端时抓到的：原先 `open_mobile` 把类型擦成字符串，落到 500。）
+    #[test]
+    fn bundle_open_error_maps_to_400_with_a_code() {
+        use crate::business::mobile_import::BundleOpenError;
+        use crate::foundation::bundle::BundleError;
+
+        for (err, code) in [
+            (BundleOpenError::NotBase64, "not_a_bundle"),
+            (
+                BundleOpenError::Bundle(BundleError::NotMobileBundle),
+                "not_a_bundle",
+            ),
+            (
+                BundleOpenError::Bundle(BundleError::UnsupportedVersion(2)),
+                "newer_version",
+            ),
+            (
+                BundleOpenError::Bundle(BundleError::AuthFailed),
+                "auth_failed",
+            ),
+            (BundleOpenError::Bundle(BundleError::Corrupted), "corrupted"),
+        ] {
+            let f: ApiFailure = err.clone().into();
+            assert_eq!(f.status, StatusCode::BAD_REQUEST, "{err} 应为 400");
+            assert_eq!(f.body.error.code, code, "{err} 的 code 不对");
+        }
+    }
+
+    /// 「当前状态不满足」的两种前置失败要说成 409，而不是 500。
+    #[test]
+    fn empty_state_preconditions_map_to_409() {
+        for message in [
+            "没有可导出的服务器",
+            "没有找到局域网地址：请确认已连上 WiFi",
+        ] {
+            let f: ApiFailure = anyhow::anyhow!(message).into();
+            assert_eq!(f.status, StatusCode::CONFLICT, "「{message}」应为 409");
+        }
     }
 
     #[test]

@@ -843,10 +843,13 @@ impl Services {
     }
 
     /// 手机配置包：解密（预览与落盘各调一次，中间不缓存明文）。
+    ///
+    /// 错误**保留类型**：接口层要把它翻成 4xx（口令错 / 不是包 / 版本更新），
+    /// 一律 500 会让界面以为核心出故障。
     pub fn open_mobile(
         &self,
         req: &tl_protocol::bundle::MobileBundleRequest,
-    ) -> Result<tl_protocol::bundle::BundleDocument> {
+    ) -> Result<tl_protocol::bundle::BundleDocument, mobile_import::BundleOpenError> {
         mobile_import::open(req)
     }
 

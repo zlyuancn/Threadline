@@ -11,9 +11,10 @@
 //! 两条通道（局域网扫码 / 文件导入）解出来的文档完全相同，所以落地只有这一份实现。
 
 use std::collections::HashSet;
+use std::fmt;
 use std::sync::Arc;
 
-use anyhow::{anyhow, Result};
+use anyhow::Result;
 use base64::Engine;
 use tl_protocol::bundle::{
     BundleApplyResult, BundleCredential, BundleDocument, BundleForward, BundlePreview,
@@ -25,15 +26,49 @@ use crate::business::{inline_credential_name, Services};
 use crate::foundation::bundle as bundle_crypto;
 use crate::models::RemoveDecision;
 
+/// 打开配置包失败的原因。**保留类型**：接口层据此把「用户输入不对」报成 4xx，
+/// 而不是把口令打错说成核心内部故障（500）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BundleOpenError {
+    /// base64 都解不出来：请求体不是包（前端预检之外的第二道）。
+    NotBase64,
+    /// 包本身被拒：magic / 版本 / 认证 / 结构。
+    Bundle(bundle_crypto::BundleError),
+}
+
+impl fmt::Display for BundleOpenError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            BundleOpenError::NotBase64 => write!(f, "文件内容无法识别（不是有效的配置包）"),
+            BundleOpenError::Bundle(err) => err.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for BundleOpenError {}
+
+/// `code` 给界面与日志用，与手机门面的 `MobileError::ImportRejected` 同一套词。
+pub fn open_error_code(err: &BundleOpenError) -> &'static str {
+    match err {
+        BundleOpenError::NotBase64
+        | BundleOpenError::Bundle(bundle_crypto::BundleError::NotMobileBundle) => "not_a_bundle",
+        BundleOpenError::Bundle(bundle_crypto::BundleError::UnsupportedVersion(_)) => {
+            "newer_version"
+        }
+        BundleOpenError::Bundle(bundle_crypto::BundleError::AuthFailed) => "auth_failed",
+        BundleOpenError::Bundle(bundle_crypto::BundleError::Corrupted) => "corrupted",
+    }
+}
+
 /// 解密一份 `.tlmobile`。
 ///
 /// **不缓存明文**：预览解一次、确认落盘再解一次。口令错在第一步就挡住，
 /// 落盘时重解一遍的代价（Argon2id 约 0.2 s）远小于"内存里留一份明文配置"的风险。
-pub fn open(req: &MobileBundleRequest) -> Result<BundleDocument> {
+pub fn open(req: &MobileBundleRequest) -> Result<BundleDocument, BundleOpenError> {
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(req.data_base64.as_bytes())
-        .map_err(|_| anyhow!("文件内容无法识别（不是有效的配置包）"))?;
-    bundle_crypto::open(&bytes, &req.passphrase).map_err(|e| anyhow!(e.to_string()))
+        .map_err(|_| BundleOpenError::NotBase64)?;
+    bundle_crypto::open(&bytes, &req.passphrase).map_err(BundleOpenError::Bundle)
 }
 
 /// 解密后先算差异：**不改任何配置**。界面拿它做「新增 N / 覆盖 M / 保留 K」的确认页。
