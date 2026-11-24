@@ -83,7 +83,8 @@ B0–B6 已完成并可运行：
 - `tl-core`：底座（原子存储 / DPAPI / 退避 / 并发预算 / 文件锁 / 任务计划）+ 四个模型（credential / server / tunnel / runtime）+ SSH 引擎（russh，`-L` 转发）+ 19 个控制端点的 axum 服务 + 壳层 CLI 与退出码。
 - `tl-agent`：Tauri 2 + Vue 3 面板（隧道 / 服务器与凭据 / 日志 / 设置）+ 托盘 + 单实例 + 发现契约注入。
 - 启动编排：`tl_wake::ensure_core()`（探测 → 按注册层分流拉起 → 等就绪），由助手调用。
-- 本机门禁全绿（cargo test 136 项 + msocheck 44 项 + clippy + fmt + 前端构建）；三条冒烟脚本全绿；NSIS 安装包已产出。
+- 本机门禁全绿（core 333 + main 11 + wake 18 + protocol 26 + mobile 3 + agent 20、前端 22 文件 / 185 项、
+  msocheck 44、clippy + fmt + 前端构建）；四条冒烟脚本全绿；NSIS 安装包已产出。
 
 剩余 B7 全部是真机验证（真实 SSH 服务器转发、UAC 自启、零登录会话、安装器实装）。
 

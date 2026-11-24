@@ -218,15 +218,15 @@ C 档（DNS 劫持）留后续。技术栈：Kotlin + Compose + Rust 共享核�
       收起的是：协议三种模式、域名会写 hosts、头改写具体改什么、端口建议 443/80、图标会压到 128px。
 - [ ] 观感点检：折叠区高度、标题栏对比度、窄屏下摘要是否被截断、气泡在弹窗边缘是否翻边。
 
-### 可观测性 / 日志（第 1–3 项 2026-11-24 完成，剩界面与安卓）
+### 可观测性 / 日志（第 1–4 项 2026-11-24 完成，剩安卓）
 
 > 设计与计划：`docs/plans/2026-11-24-observability-logging-design.md`、`-plan.md`；收口记录见 `DONE.md`。
 > 第 1–3 项已落地：核心日志写 `logs/core-<YYYY-MM-DD>.log`（本地日期，保留 7 天，写失败降级为仅 stdout）、
 > 隧道 / 分享 / 取包 / 配置包 / 4xx 有打点（口令、密文、分享 token、Bearer token 不入日志）、
 > `agent.log` 行首本地时间并按 1 MB 轮转保留 3 份、`rendering` 降为 debug。
+> 第 4 项（同日完成）：日志页拆「核心 / 助手」两个来源 + 一键导出（全部保留日志合并成一个 txt，
+> 系统保存框）；读取与导出由助手直接读 `logs/`（核心起不来也能导），核心 `/logs` 同时改为只认 `core-*.log`。
 
-- [ ] **4. 界面**：设置页「核心日志」拆成「核心 / 助手」两个来源 + 一键导出（现在只有 tail，
-      且读的是 logs 目录里最新的那个文件）。
 - [ ] **5. 安卓**：`android_logger` 或写应用内文件 + A4 的日志导出一起做。
 
 ### 体验与健壮性（可自行推进）
@@ -434,11 +434,13 @@ C 档（DNS 劫持）留后续。技术栈：Kotlin + Compose + Rust 共享核�
   `git.zly.m` 那个私有远端已于 2026-11-18 从 remote 中移除——它在本机配置成拉取型镜像，
   push 会被拒（`Mirror Repository zlyuancn/threadline is read-only`），留着只会让
   `git status` 长期显示 ahead 并诱导误推。
-- **测试环境状态**：本机门禁全绿（2026-11-24 重测：core 330 + main 11 + wake 18 + protocol 26 + mobile 3、
-  前端 21 文件 / 179 项、`pnpm build`、clippy、fmt、msocheck）；
+- **测试环境状态**：本机门禁全绿（2026-11-24 末次重测：core 333 + main 11 + wake 18 + protocol 26 + mobile 3、
+  前端 22 文件 / 185 项、agent 20、`pnpm build`、clippy、fmt、msocheck 44）；
   四条冒烟脚本（`smoke.ps1` 控制面、`smoke-agent.ps1` 托盘与单实例、`smoke-migration.ps1` 配置迁移端到端
-  ——15 项、`smoke-logging.ps1` 日志落盘与 4xx 打点——5 项；都起临时核心、不碰用户配置、App 开着也能跑）
-  ——`smoke-wake.ps1` 已随两进程改造删除。
+  ——15 项、`smoke-logging.ps1` 日志落盘 / 4xx 打点 / `/logs` 只读核心日志——6 项；都起临时核心、
+  不碰用户配置、App 开着也能跑）——`smoke-wake.ps1` 已随两进程改造删除。
+  **界面点检未做**：日志页只剩 4 件系统集成层小事要人点（TESTPLAN 第十二节末段）——
+  核心/助手两侧的规则已由单测与冒烟覆盖，不用重跑。
   NSIS 安装包已产出并**实际安装过一次**（`%LOCALAPPDATA%\Threadline\`，两 exe + uninstall）。
 - **已真机验证**：真实 sshd 打通并跑通数据面（T-01）；主机密钥确认 → 信任 → 重新启动的完整用户流程。
 - **未做**：断线恢复与 keepalive 失效（T-06/T-09）、UAC 自启实测、零登录会话实测、卸载残留检查、
@@ -460,12 +462,14 @@ C 档（DNS 劫持）留后续。技术栈：Kotlin + Compose + Rust 共享核�
   与第十节（导入两条通道，A-20…A-40）点检。**本机当前无设备在线**（`adb devices` 空）。
   spike 的裸表单（`SpikeActivity` / `WebSpikeActivity`）只是验证工具，不得当作产品界面依据。
   桌面侧并行先解决"安全软件白名单"（否则面板无法连外部 SSH），其余按「待办」逐条验证。
-- **可观测性 / 日志（2026-11-24 第 1–3 项已落地）**：① 核心日志落盘——自写
+- **可观测性 / 日志（2026-11-24 第 1–4 项已落地，剩 ⑤安卓日志）**：① 核心日志落盘——自写
   `foundation::logging`（本地日期 `core-<YYYY-MM-DD>.log`，保留 7 天，stdout 双写，写失败静默降级）；
   ② 关键操作打点（隧道启停/退避/重连/主机密钥、分享与取包、配置包 open/preview/apply、接口层 ≥400
   ——路径不含 query）；③ `agent.log` 行首本地时间、1 MB 轮转保留 3 份、`rendering` 降为 debug
-  （`THREADLINE_AGENT_DEBUG=1` 才写）。**剩 ④ 界面拆来源与导出、⑤ 安卓日志**，见「待办」。
-  冒烟：`scripts/smoke-logging.ps1`（5 项）。
+  （`THREADLINE_AGENT_DEBUG=1` 才写）；④ 日志页拆「核心 / 助手」来源 + 文件选择（核心按日期、助手按轮转位次）
+  + 一键导出（全部保留日志合并为 `threadline-logs-<时间戳>.txt`，系统保存框）。读取与导出由助手直接读
+  `<data-dir>/logs`（**核心起不来也能导**），核心 `/logs` 改为只认 `core-*.log`，不再误把 `agent.log` 当核心日志。
+  冒烟：`scripts/smoke-logging.ps1`（6 项，含 `/logs` 只读核心日志）。
 - **门禁范围提醒**：安卓端目前只验 `gradlew :app:assembleDebug` / `:app:assembleRelease`（后者未签名），
   Gradle 与 msocheck-for-Kotlin 尚未进 `scripts/verify.ps1`（A5.2）；改安卓代码时不要误以为 `verify.ps1` 覆盖了它。
 - **门禁偶发（待观察）**：2026-11-24 一次 `cargo test --workspace` 报 core「317 通过 / 1 失败」，
@@ -478,6 +482,12 @@ C 档（DNS 劫持）留后续。技术栈：Kotlin + Compose + Rust 共享核�
     `GetLocalTime`（核心与 agent 同一口径）。打点红线：**口令、密文、分享 path token、Bearer token 永不入日志**；
     接口层日志只记 path 不记 query（WS 令牌在 query 里）。完整设计见
     `docs/plans/2026-11-24-observability-logging-design.md`。
+  - 2026-11-24：**日志界面与导出走助手，不改核心契约**——日志文件是共享的诊断产物、不是核心业务状态；
+    核心起不来时 `/logs` 是死的，而那时恰恰最需要把日志发出去。于是助手直接读 `<data-dir>/logs`
+    （纯文件名 + 形状白名单，只在 logs 目录下拼路径），核心 `/logs` 留给浏览器调试并顺手改为只认
+    `core-*.log`（此前按修改时间挑最新，会把更活跃的 `agent.log` 当成核心日志）。导出 = 全部保留日志
+    合并成一个 txt（旧→新、每段 `===== 文件名 =====`、系统保存框），不做 zip / 关键字过滤 / 级别热切换。
+    详见设计 §10。
   - 2026-11-24：**配置包错误必须是 4xx，不是 500**——桌面端真核心端到端抓到的：`/mobile/preview` 与
     `/mobile/apply` 在口令打错时返回 `500 internal_error`（`open` 把 `BundleError` 擦成字符串，落进
     `ApiFailure::from` 的兜底）。改为**保留类型**（`BundleOpenError` + `open_error_code`）并在接口层映射
