@@ -37,7 +37,7 @@ use tl_protocol::{
 
 use crate::business::admin::ConsoleGuard;
 use crate::business::Services;
-use crate::foundation::{registry, token as token_gen};
+use crate::foundation::{logging, registry, token as token_gen};
 use crate::models::runtime::AutostartError;
 use crate::models::server_admin::ConsoleMode;
 use crate::models::tunnel::engine::{PtyChannel, PtyCommand, PtyEvent};
@@ -1526,31 +1526,46 @@ async fn logs(
     }))
 }
 
-/// 读日志目录下最新文件的最后 `limit` 行。目录或文件不存在时返回空（不是错误）。
+/// 读**核心日志**里最新一份的最后 `limit` 行。目录或文件不存在时返回空（不是错误）。
+///
+/// 只认定宽的 `core-YYYY-MM-DD.log`：同一个 `logs/` 目录里还有助手的 `agent.log`，
+/// 按修改时间挑"最新文件"会把它当成核心日志显示出来。挑选也按**文件名里的日期**，
+/// 与助手日志页同一口径（mtime 会被拷贝、触碰、备份还原弄乱）。
 fn tail_lines(dir: &Path, limit: usize) -> Result<(Vec<String>, bool), ApiFailure> {
-    let mut newest: Option<(std::time::SystemTime, PathBuf)> = None;
+    let mut newest: Option<String> = None;
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(_) => return Ok((Vec::new(), false)),
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if !path.is_file() {
+        let regular = entry
+            .file_type()
+            .map(|kind| kind.is_file())
+            .unwrap_or(false);
+        if !regular {
             continue;
         }
-        let modified = entry
-            .metadata()
-            .and_then(|m| m.modified())
-            .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
-        if newest.as_ref().map(|(t, _)| modified > *t).unwrap_or(true) {
-            newest = Some((modified, path));
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if !logging::is_core_log(name) {
+            continue;
+        }
+        // 日期是定宽补零的，字典序最大就是日期最新。
+        if newest
+            .as_ref()
+            .map(|current| name > current.as_str())
+            .unwrap_or(true)
+        {
+            newest = Some(name.to_string());
         }
     }
 
-    let Some((_, path)) = newest else {
+    let Some(name) = newest else {
         return Ok((Vec::new(), false));
     };
-    let content = match std::fs::read_to_string(&path) {
+    let content = match std::fs::read_to_string(dir.join(name)) {
         Ok(content) => content,
         Err(_) => return Ok((Vec::new(), false)),
     };
@@ -2001,7 +2016,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("threadline-logs-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("mkdir");
-        let file = dir.join("core-20261019.log");
+        let file = dir.join("core-2026-10-19.log");
         std::fs::write(&file, "1\n2\n3\n4\n5\n").expect("write");
 
         let (lines, truncated) = tail_lines(&dir, 2).expect("tail");
@@ -2011,6 +2026,41 @@ mod tests {
         let (all, not_truncated) = tail_lines(&dir, 10).expect("tail");
         assert_eq!(all.len(), 5);
         assert!(!not_truncated);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 同一个 logs 目录里，助手日志通常比核心日志更新；`/logs` 不能因此读成 agent.log。
+    #[test]
+    fn tail_ignores_agent_log_even_when_it_is_newer() {
+        let dir =
+            std::env::temp_dir().join(format!("threadline-logs-mixed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let core = dir.join("core-2026-11-24.log");
+        std::fs::write(&core, "core-line\n").expect("write core");
+        // 让 agent.log 的修改时间确定晚于核心日志。
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(dir.join("agent.log"), "agent-line\n").expect("write agent");
+
+        let (lines, _) = tail_lines(&dir, 10).expect("tail");
+        assert_eq!(lines, vec!["core-line".to_string()]);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 挑最新一份看文件名里的日期，不看 mtime：23 号写得晚也不该顶掉 24 号。
+    #[test]
+    fn tail_picks_the_newest_date_not_the_newest_mtime() {
+        let dir = std::env::temp_dir().join(format!("threadline-logs-date-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        std::fs::write(dir.join("core-2026-11-24.log"), "new-date\n").expect("write");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(dir.join("core-2026-11-23.log"), "old-date\n").expect("write");
+
+        let (lines, _) = tail_lines(&dir, 10).expect("tail");
+        assert_eq!(lines, vec!["new-date".to_string()]);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

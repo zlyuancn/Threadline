@@ -47,6 +47,17 @@ fn parse_date(name: &str) -> Option<(i32, u32, u32)> {
     Some((year, month, day))
 }
 
+/// 是不是核心自己的日志文件（定宽的 `core-YYYY-MM-DD.log`）。
+///
+/// 同一个 `logs/` 目录里还躺着 `agent.log`：按"最新修改"挑文件会把它当成核心日志。
+/// 名字必须与 [`file_name`] 逐字一致——`core-2026-1-5.log` 不是本进程写出来的形状。
+pub fn is_core_log(name: &str) -> bool {
+    let Some((year, month, day)) = parse_date(name) else {
+        return false;
+    };
+    file_name(year, month, day) == name
+}
+
 /// 给定目录里的文件名与「今天」，列出应当删除的过期日志。
 ///
 /// 判据是 `today - 文件日期 >= keep_days`：保留含今天的最近 `keep_days` 个自然日。
@@ -207,6 +218,15 @@ mod tests {
     fn file_name_is_local_date() {
         assert_eq!(file_name(2026, 11, 24), "core-2026-11-24.log");
         assert_eq!(file_name(2026, 1, 5), "core-2026-01-05.log");
+    }
+
+    #[test]
+    fn only_dated_core_names_are_core_logs() {
+        assert!(is_core_log("core-2026-11-24.log"));
+        assert!(!is_core_log("core-broken.log"));
+        assert!(!is_core_log("core-2026-11-24.log.1"));
+        assert!(!is_core_log("agent.log"));
+        assert!(!is_core_log("agent.log.1"));
     }
 
     #[test]

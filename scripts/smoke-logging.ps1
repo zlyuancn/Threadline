@@ -1,5 +1,6 @@
 # Threadline logging smoke test: start a real tl-core with a throwaway data dir, then
-# assert the daily log file, local timestamps, 4xx response logging and secret redaction.
+# assert the daily log file, local timestamps, 4xx response logging, secret redaction
+# and that GET /logs only reads core-*.log (never the newer agent.log next to it).
 # ASCII-only on purpose (Windows PowerShell 5.1 reads .ps1 as ANSI and mangles non-ASCII).
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -71,6 +72,18 @@ try {
         $text = Get-Content $logPath -Raw -Encoding UTF8
         if ($text -match 'wrong-passphrase') { throw 'passphrase leaked into the log' }
         if ($text -match [regex]::Escape($ctl.token)) { throw 'control token leaked into the log' }
+    }
+
+    Check '/logs reads core logs only' {
+        # The agent log lives in the same directory and is usually newer;
+        # /logs must still pick the core file by name, not by mtime.
+        $agentLog = Join-Path $data 'logs\agent.log'
+        Set-Content -Path $agentLog -Value 'agent-only-line' -Encoding UTF8
+        Start-Sleep -Milliseconds 50
+        $resp = Invoke-RestMethod -Uri "$base/logs?tail=50" -Headers $headers
+        $joined = @($resp.lines) -join "`n"
+        if ($joined -match 'agent-only-line') { throw 'agent.log leaked into core logs' }
+        if ($joined -notmatch 'run_mode=Manual') { throw 'core log content missing from /logs' }
     }
 
     Check 'shutdown returns 202 and process exits' {
