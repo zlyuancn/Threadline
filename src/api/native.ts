@@ -401,6 +401,49 @@ export async function openProfilePackage(extension = 'threadline'): Promise<{
   return { name: picked.name, bytes: fromBase64(picked.data) };
 }
 
+/* ───────────── 日志页 ───────────── */
+
+export interface LogFiles {
+  /** 核心日志，日期降序（最新在前）。 */
+  core: string[];
+  /** 助手日志，新→旧。 */
+  agent: string[];
+}
+
+export interface LogTail {
+  lines: string[];
+  truncated: boolean;
+}
+
+/**
+ * 列日志文件清单（核心 7 天 + 助手 3 份）。
+ *
+ * 由助手直接读 `<data-dir>/logs`，不走核心 `/logs`：核心起不来时
+ * 最需要日志，而那时它的 HTTP 接口是死的。
+ */
+export async function listLogFiles(): Promise<LogFiles> {
+  if (!isTauri()) {
+    return { core: [], agent: [] };
+  }
+  return invoke<LogFiles>('list_log_files');
+}
+
+/** 读一份日志的尾部；名字只能是清单里的那些（Rust 侧会再校验一遍）。 */
+export async function readLogFile(name: string, tail = 200): Promise<LogTail> {
+  if (!isTauri()) {
+    throw new Error('读日志文件只能在桌面程序里进行');
+  }
+  return invoke<LogTail>('read_log_file', { name, tail });
+}
+
+/** 一键导出：把保留的核心与助手日志合并成一个文本文件；取消返回 null。 */
+export async function exportLogs(): Promise<string | null> {
+  if (!isTauri()) {
+    return null;
+  }
+  return invoke<string | null>('export_logs');
+}
+
 /* ───────────── 检查更新 / 主动升级 ───────────── */
 
 export interface UpdateInfo {

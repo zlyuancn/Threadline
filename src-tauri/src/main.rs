@@ -562,6 +562,81 @@ struct DataDirStatus {
     writable: bool,
 }
 
+/// 日志页的文件清单：核心 7 天 + 助手 3 份。
+///
+/// 不经过核心 `/logs`：那个接口要核心在跑，而"核心起不来"正是最需要看日志的时候。
+#[tauri::command]
+fn list_log_files() -> logfile::LogFiles {
+    logfile::list(&data_dir().join("logs"))
+}
+
+/// 一份日志的尾部。
+#[derive(serde::Serialize)]
+struct LogTail {
+    lines: Vec<String>,
+    truncated: bool,
+}
+
+/// 读一份日志的最后若干行。
+///
+/// `name` 来自 WebView：先校验是单纯文件名，再校验在白名单形状内，
+/// 最后只在 `<data-dir>/logs` 下拼路径——不能让它变成任意文件读取。
+/// 只读文件尾部（见 `logfile::read_tail`），不整读。
+#[tauri::command]
+fn read_log_file(name: String, tail: Option<usize>) -> Result<LogTail, String> {
+    let known = logfile::is_plain_name(&name)
+        && (logfile::is_core_log(&name) || logfile::is_agent_log(&name));
+    if !known {
+        return Err(format!("不是可读的日志文件：{name}"));
+    }
+    let path = data_dir().join("logs").join(&name);
+    // 不跟随符号链接：白名单挡路径穿越，挡不住「名字合法、指向别处」的链接。
+    let regular = std::fs::symlink_metadata(&path)
+        .map(|meta| meta.file_type().is_file())
+        .unwrap_or(false);
+    if !regular {
+        return Err("该日志文件已轮转或过期，正在切换到最新一份".to_string());
+    }
+    let limit = tail.unwrap_or(200).clamp(1, logfile::MAX_TAIL);
+    let (lines, truncated) = logfile::read_tail(&path, limit).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            "该日志文件已轮转或过期，正在切换到最新一份".to_string()
+        } else {
+            format!("读取失败：{error}")
+        }
+    })?;
+    Ok(LogTail { lines, truncated })
+}
+
+/// 一键导出：把日志目录里保留的核心与助手日志合并成一份文本。
+///
+/// 走系统保存对话框而不是静默下载：排障日志常要发给别人，用户必须知道存哪。
+/// 读文件与合并都在 `spawn_blocking` 里：日志可能很大，不能占着异步线程。
+#[tauri::command]
+async fn export_logs() -> Result<Option<String>, String> {
+    let dir = data_dir().join("logs");
+    let default_name = logfile::export_name(&logfile::now_text());
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let text = logfile::merged(&dir);
+        if text.is_empty() {
+            return Err("没有可导出的日志（日志目录为空）".to_string());
+        }
+        let picked = rfd::FileDialog::new()
+            .set_title("导出日志")
+            .set_file_name(&default_name)
+            .add_filter("文本文件", &["txt"])
+            .save_file();
+        let Some(path) = picked else {
+            return Ok(None);
+        };
+        std::fs::write(&path, text.as_bytes()).map_err(|e| format!("写入失败：{e}"))?;
+        Ok(Some(path.to_string_lossy().to_string()))
+    })
+    .await
+    .map_err(|e| format!("保存对话框失败：{e}"))?
+}
+
 /// 数据目录能不能写。
 ///
 /// 自定义 `--data-dir`（例如指回 ProgramData）时，交互用户可能只有读权限；
@@ -1902,6 +1977,9 @@ fn main() {
             export_gateway_ca,
             save_profile_package,
             open_profile_package,
+            list_log_files,
+            read_log_file,
+            export_logs,
             check_update,
             download_update,
             install_update,

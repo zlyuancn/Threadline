@@ -2073,6 +2073,27 @@ kbd {
   border-radius: var(--r-md);
 }
 
+/* 标题行：左边标题，右边来源 / 文件 / 行数 / 导出。窄窗口允许换行。 */
+.log-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.log-head .panel-title {
+  margin: 0;
+}
+
+.log-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .log-view {
   /* 原来写死深色，亮色主题下像一块黑膏药；跟随主题的输入区底色。 */
   background: var(--fill);
