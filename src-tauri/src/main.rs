@@ -19,6 +19,7 @@ use std::time::Duration;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 
 mod icon_import;
+mod logfile;
 mod wininet;
 use tauri::tray::{MouseButton, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager};
@@ -136,22 +137,16 @@ const CORE_STATE_EVENT: &str = "core-state";
 ///
 /// 托盘动作没有界面回执，出问题时只能靠它回答"点了没反应到底卡在哪一步"。
 fn log_line(message: &str) {
-    use std::io::Write;
+    logfile::log_line(&data_dir().join("logs"), message);
+}
 
-    let dir = data_dir().join("logs");
-    if std::fs::create_dir_all(&dir).is_err() {
-        return;
-    }
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    if let Ok(mut file) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(dir.join("agent.log"))
-    {
-        let _ = writeln!(file, "[{secs}] {message}");
+/// 高频、低价值的事件：默认不写，`THREADLINE_AGENT_DEBUG=1` 才落盘。
+///
+/// 判据见 `logfile::debug_enabled`。需要看这些行时，可以在启动助手前设环境变量，
+/// 或者用 `setx THREADLINE_AGENT_DEBUG 1` 后重启助手。
+fn log_debug(message: &str) {
+    if logfile::debug_enabled() {
+        log_line(message);
     }
 }
 
@@ -242,7 +237,9 @@ fn set_webview_rendering(window: &tauri::WebviewWindow, visible: bool) {
     if WEBVIEW_RENDERING.swap(visible, Ordering::Relaxed) == visible {
         return;
     }
-    log_line(&format!("webview: rendering={visible}"));
+    // 每次最小化/还原都会翻转一次：对排查"后台是否还在占 GPU"有价值，
+    // 但正常使用一天能刷上百行，默认不落盘（`THREADLINE_AGENT_DEBUG=1` 才看得到）。
+    log_debug(&format!("webview: rendering={visible}"));
     let _ = window.with_webview(move |webview| {
         let controller = webview.controller();
         unsafe {
