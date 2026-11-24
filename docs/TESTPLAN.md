@@ -230,3 +230,22 @@
 > 该脚本不依赖界面，桌面 App 开着也能跑。
 > **仍需人点**：G-01 / G-02 / G-08 三个纯界面项（保存对话框、口令揭示与关窗拦截、五分钟自动关），
 > 以及所有界面观感；G-09 的手机那一半等真机。
+
+## 十二、日志与可观测性（2026-11-24）
+
+| 编号 | 测试项 | 期望 | 层级 |
+|---|---|---|---|
+| L-01 | 核心日志按本地日期落盘 | 启动核心后 `<data-dir>\logs\core-<YYYY-MM-DD>.log` 存在；行首是**本地**时间（与本机时钟一致），不是 UTC | 自动（`scripts/smoke-logging.ps1`） |
+| L-02 | 保留 7 天 | 目录里预置 8 天前的 `core-*.log` → 启动核心后被删；今天与前 6 天的保留 | 代码（单测） |
+| L-03 | 4xx 打点 | 错口令 `POST /mobile/apply` → 日志出现 `请求失败 method=POST path=/api/v1/mobile/apply status=400` | 自动（smoke-logging） |
+| L-04 | 敏感信息不入日志 | 日志全文不含：口令、分享 path token、Bearer token、密码/私钥明文 | 自动（smoke-logging） |
+| L-05 | 隧道打点 | 启停转发 / 会话断开重连 / 退避 / 主机密钥待确认时，日志有对应行（含 tunnel id 与原因） | 真机 |
+| L-06 | `agent.log` 行首本地时间 | 打开助手后 `agent.log` 行首 `[YYYY-MM-DD HH:MM:SS]`，与本机时钟一致 | 人工 |
+| L-07 | `agent.log` 轮转 | 预置 >1 MB 的 `agent.log` 后启动助手 → 旧内容变成 `agent.log.1`，最多保留 `.1` / `.2` | 代码（单测）+ 人工 |
+| L-08 | `rendering` 默认不写 | 反复最小化/还原窗口，`agent.log` 里没有 `webview: rendering=`；设 `THREADLINE_AGENT_DEBUG=1` 重启后才出现 | 人工 |
+| L-09 | 界面「核心日志」仍可读 | 设置页日志页能读到 logs 目录里最新的文件（本轮未改该接口） | 桌面 |
+
+> **自动项已验（2026-11-24，`scripts/smoke-logging.ps1`，5 项全绿）**：临时数据目录起真核心 →
+> `core-<今天>.log` 出现且行首本地时间 → 错口令 `/mobile/apply` 落 400 与路径 →
+> 日志不含口令与 Bearer token → 关停干净退出。
+> L-02 / L-07 / L-08 的判据已在单测里锁死（`foundation::logging`、`agent::logfile`），真机只需一次观感确认。

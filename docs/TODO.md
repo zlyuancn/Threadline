@@ -218,30 +218,15 @@ C 档（DNS 劫持）留后续。技术栈：Kotlin + Compose + Rust 共享核�
       收起的是：协议三种模式、域名会写 hosts、头改写具体改什么、端口建议 443/80、图标会压到 128px。
 - [ ] 观感点检：折叠区高度、标题栏对比度、窄屏下摘要是否被截断、气泡在弹窗边缘是否翻边。
 
-### 可观测性 / 日志（2026-11-24 记为待实现，**本会话不实现**）
+### 可观测性 / 日志（第 1–3 项 2026-11-24 完成，剩界面与安卓）
 
-> 起因：用户问「所有操作有日志吗？未来故障能否靠日志排查」。核查结论是**目前不能**：
-> 核心层的日志根本没用文件记录。以下为核查到的事实，动手前先读，别重复调查。
+> 设计与计划：`docs/plans/2026-11-24-observability-logging-design.md`、`-plan.md`；收口记录见 `DONE.md`。
+> 第 1–3 项已落地：核心日志写 `logs/core-<YYYY-MM-DD>.log`（本地日期，保留 7 天，写失败降级为仅 stdout）、
+> 隧道 / 分享 / 取包 / 配置包 / 4xx 有打点（口令、密文、分享 token、Bearer token 不入日志）、
+> `agent.log` 行首本地时间并按 1 MB 轮转保留 3 份、`rendering` 降为 debug。
 
-- **核心日志没有写入文件**：`crates/tl-core/src/main.rs` 只有 `tracing_subscriber::fmt().init()`（stdout）；
-  `Cargo.toml` 无 `tracing-appender`；agent（`src-tauri/main.rs`）用 `Command::new` 拉起核心时**没有捕获 stdout**，
-  所以核心日志全部丢弃。`%PUBLIC%\Threadline\logs\` 下**只有 `agent.log`**（实测 1330 行 / 82.9 KB）。
-- **核心几乎不打点**：全 crate 仅 9 处 `tracing::*`（`main.rs` 4、`models/server` 1、`share_lan` 2、
-  `business/mod` 1、`mobile_export` 1）——隧道退避/重连、主机密钥、端口冲突、导入与取包失败全无记录。
-- **`agent.log` 信噪比差**：1330 行里 247 行是 `webview: rendering=true/false`；无轮转；行首是 unix 秒。
-- **界面「核心日志」名不副实**：`/logs` 读 logs 目录里最新的那个文件（实际是 `agent.log`），
-  默认 tail 200、上限 2000，不能选文件、不能导出。
-- **安卓端零日志**：`crates/tl-mobile` 无 `tracing`/`android_logger`；Kotlin 仅 16 处 `Log.*`
-  （`ControlServer`、`SpikeActivity` 等），只有 logcat，没有文件也没有导出（A4 的「日志导出」未做）。
-
-**要做的最小闭环（1+2+3 一起做才有意义）**
-
-- [ ] **1. 核心日志写入文件**：加 `tracing-appender`，按天滚动到 `logs/core.log`，保留 7 天；默认级别 `info`。
-- [ ] **2. 关键操作打点**：隧道 `start/stop/backoff/handshake/error`、会话重建、`share start/stop`、
-      `fetch` 失败原因、`bundle open/apply` 结果、4xx 响应码。
-      **红线：口令、密文、凭据明文永不入日志**，只记 code 与计数。
-- [ ] **3. agent.log 降噪 + 轮转**：`webview: rendering` 改成状态翻转才记（或降到 debug），行首换本地时间。
-- [ ] **4. 界面**：设置页「核心日志」拆成「核心 / 助手」两个来源 + 一键导出（现在只有 tail）。
+- [ ] **4. 界面**：设置页「核心日志」拆成「核心 / 助手」两个来源 + 一键导出（现在只有 tail，
+      且读的是 logs 目录里最新的那个文件）。
 - [ ] **5. 安卓**：`android_logger` 或写应用内文件 + A4 的日志导出一起做。
 
 ### 体验与健壮性（可自行推进）
@@ -449,10 +434,11 @@ C 档（DNS 劫持）留后续。技术栈：Kotlin + Compose + Rust 共享核�
   `git.zly.m` 那个私有远端已于 2026-11-18 从 remote 中移除——它在本机配置成拉取型镜像，
   push 会被拒（`Mirror Repository zlyuancn/threadline is read-only`），留着只会让
   `git status` 长期显示 ahead 并诱导误推。
-- **测试环境状态**：本机门禁全绿（2026-11-24 重测：core 320 + main 11 + wake 18 + protocol 26 + mobile 3、
+- **测试环境状态**：本机门禁全绿（2026-11-24 重测：core 330 + main 11 + wake 18 + protocol 26 + mobile 3、
   前端 21 文件 / 179 项、`pnpm build`、clippy、fmt、msocheck）；
-  三条冒烟脚本（`smoke.ps1` 控制面、`smoke-agent.ps1` 托盘与单实例、`smoke-migration.ps1` 配置迁移端到端
-  ——15 项，起临时核心、不碰用户配置、App 开着也能跑）——`smoke-wake.ps1` 已随两进程改造删除。
+  四条冒烟脚本（`smoke.ps1` 控制面、`smoke-agent.ps1` 托盘与单实例、`smoke-migration.ps1` 配置迁移端到端
+  ——15 项、`smoke-logging.ps1` 日志落盘与 4xx 打点——5 项；都起临时核心、不碰用户配置、App 开着也能跑）
+  ——`smoke-wake.ps1` 已随两进程改造删除。
   NSIS 安装包已产出并**实际安装过一次**（`%LOCALAPPDATA%\Threadline\`，两 exe + uninstall）。
 - **已真机验证**：真实 sshd 打通并跑通数据面（T-01）；主机密钥确认 → 信任 → 重新启动的完整用户流程。
 - **未做**：断线恢复与 keepalive 失效（T-06/T-09）、UAC 自启实测、零登录会话实测、卸载残留检查、
@@ -474,16 +460,24 @@ C 档（DNS 劫持）留后续。技术栈：Kotlin + Compose + Rust 共享核�
   与第十节（导入两条通道，A-20…A-40）点检。**本机当前无设备在线**（`adb devices` 空）。
   spike 的裸表单（`SpikeActivity` / `WebSpikeActivity`）只是验证工具，不得当作产品界面依据。
   桌面侧并行先解决"安全软件白名单"（否则面板无法连外部 SSH），其余按「待办」逐条验证。
-- **已记待实现（2026-11-24 决定本会话不做）**：**可观测性 / 日志**五件——① 核心日志落盘
-  （现在只有 stdout，agent 拉起时不接管 → 全丢）；② 关键操作打点（隧道退避/重连、分享/取包、导入结果）；
-  ③ `agent.log` 降噪与轮转；④「核心日志」拆核心/助手并支持导出；⑤ 安卓日志落文件 + 导出。
-  事实与判据已写在「待办 → 可观测性 / 日志」，动手前先读那段，别重新查一遍。
+- **可观测性 / 日志（2026-11-24 第 1–3 项已落地）**：① 核心日志落盘——自写
+  `foundation::logging`（本地日期 `core-<YYYY-MM-DD>.log`，保留 7 天，stdout 双写，写失败静默降级）；
+  ② 关键操作打点（隧道启停/退避/重连/主机密钥、分享与取包、配置包 open/preview/apply、接口层 ≥400
+  ——路径不含 query）；③ `agent.log` 行首本地时间、1 MB 轮转保留 3 份、`rendering` 降为 debug
+  （`THREADLINE_AGENT_DEBUG=1` 才写）。**剩 ④ 界面拆来源与导出、⑤ 安卓日志**，见「待办」。
+  冒烟：`scripts/smoke-logging.ps1`（5 项）。
 - **门禁范围提醒**：安卓端目前只验 `gradlew :app:assembleDebug` / `:app:assembleRelease`（后者未签名），
   Gradle 与 msocheck-for-Kotlin 尚未进 `scripts/verify.ps1`（A5.2）；改安卓代码时不要误以为 `verify.ps1` 覆盖了它。
 - **门禁偶发（待观察）**：2026-11-24 一次 `cargo test --workspace` 报 core「317 通过 / 1 失败」，
   随后连跑 9 次（含 6 次单跑 `tl-core`）全绿，未复现；怀疑并行端口 / 时序。再现时把失败测试名与
   日志（`tmp/logs/`）补进本条，别当没事发生。
 - **拍板记录**：
+  - 2026-11-24：**日志落盘自写、不引 `tracing-appender`**——官方 crate 的日切按 **UTC 午夜**，
+    本机 UTC+8 要到早上 8 点才换文件，与「按本地时间排查」的目标直接冲突。改为
+    `foundation::logging`：本地日期文件名、按天切、保留 7 天、写失败静默降级为仅 stdout；时间戳统一用
+    `GetLocalTime`（核心与 agent 同一口径）。打点红线：**口令、密文、分享 path token、Bearer token 永不入日志**；
+    接口层日志只记 path 不记 query（WS 令牌在 query 里）。完整设计见
+    `docs/plans/2026-11-24-observability-logging-design.md`。
   - 2026-11-24：**配置包错误必须是 4xx，不是 500**——桌面端真核心端到端抓到的：`/mobile/preview` 与
     `/mobile/apply` 在口令打错时返回 `500 internal_error`（`open` 把 `BundleError` 擦成字符串，落进
     `ApiFailure::from` 的兜底）。改为**保留类型**（`BundleOpenError` + `open_error_code`）并在接口层映射

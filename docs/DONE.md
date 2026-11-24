@@ -2,6 +2,44 @@
 
 > 只增不改。收口时从 `TODO.md` 整条搬入，带完成日期、门禁结果与详情指针。
 
+## 2026-11-24 可观测性 / 日志（待办第 1–3 项）
+
+- **起因**：用户问「所有操作有日志吗？未来故障能否靠日志排查」。核查结论：核心的
+  `tracing_subscriber::fmt()` 只写 stdout，而助手用 `DETACHED_PROCESS` 拉起核心、不接管输出
+  → 核心日志全部丢弃；`logs/` 下只有 `agent.log`（行首 unix 秒、无轮转、`webview: rendering` 刷屏）。
+  范围拍板为 **1+2+3**（界面的第 4 项与安卓的第 5 项留待办）。
+  设计 `docs/plans/2026-11-24-observability-logging-design.md`，计划 `-plan.md`。
+- **落盘（自写，不引 `tracing-appender`）**：`foundation/logging.rs` 的 `DailyWriter`
+  （`MakeWriter` + `Write`，`Arc<Mutex<State>>`）按**本地日期**写 `logs/core-<YYYY-MM-DD>.log`，
+  跨天换文件时清理超过 7 个自然日的 `core-*.log`；任何 IO 失败都返回成功、句柄置空等下次重开，
+  **日志坏不能反过来坏业务**。`main.rs` 的 tracing 装配移到 `--data-dir` 解析与 `logs` 目录建好之后；
+  `--fix-acl` / `--autostart` 一次性入口仍在装配之前（不落核心日志文件）。stdout + 文件双写，
+  `RUST_LOG` 仍可覆盖级别。
+- **本地时间**：`clock::now_local()` 走 `GetLocalTime`（非 Windows 退回 UTC），tracing 的 `FormatTime`
+  用 `now_local_text()`；`clock` 补 `days_from_civil`，与既有 `civil_from_days` 互逆（roundtrip 单测）。
+- **打点**：
+  - 隧道（`business/tunnel_runner.rs`）：启停转发（入口 / 目标）、绑端口失败、进入 Running、
+    `NetworkFailed` 原因与退避秒数、重试耗尽、待确认指纹、入口 TLS 构造失败、会话建立 / 失败
+    （host:port + 用户名，**不含密码 / 私钥**）、会话断开后按名单暂停与恢复、切入口重建。
+  - 分享与配置包：分享开始（ip / 端口 / 包字节 / 三类计数）、关闭、被取走一次、404 原因；
+    取包成功字节数与失败原因（地址经 `mask_address` 脱敏成 `http://ip:port/***`）；`open` 的 code、
+    `preview` 差异计数、`apply` 落盘计数与恢复数、`document` 组装计数。
+  - 接口层：最外层响应中间件记 `method` + `path`（**不含 query**）+ 状态码；401 降为 debug
+    （token 轮换期间必然出现），其余 4xx/5xx 为 warn。
+  - 删掉 `share_lan::stop` 原先带 `token` 的 debug 行。
+- **`agent.log`**：新增 `src-tauri/src/logfile.rs`——行首 `[YYYY-MM-DD HH:MM:SS]`（`GetLocalTime`）、
+  写前按 1 MB 轮转保留 `agent.log` / `.1` / `.2`；`log_debug` 受 `THREADLINE_AGENT_DEBUG=1` 控制，
+  `webview: rendering=` 改走它。
+- **验证**：新增 `scripts/smoke-logging.ps1`（临时数据目录起真核心，5 项全绿：当天文件存在、启动行本地
+  时间、错口令 `/mobile/apply` 落 `path=… status=400`、日志不含口令与 Bearer token、关停干净）；
+  单测新增 5（`logging` 命名 / 过期 / 写入 / 不可写降级）+ 3（`clock` 日期互逆 / 本地时间格式）
+  + 1（`share_lan` 地址脱敏）+ 1（`interface` 响应日志不改状态）+ 4（`logfile` 行格式 / 轮转 / 追加）。
+- **门禁**：`powershell -File scripts/verify.ps1` 全绿（core 330 + main 11 + wake 18 + protocol 26 +
+  mobile 3、前端 21 文件 / 179 项、`pnpm build`、clippy、fmt、msocheck）。
+- **仍未做**：设置页「核心日志」拆「核心 / 助手」两个来源与一键导出（第 4 项）；安卓日志落文件与导出
+  （第 5 项，挂在 A4）。`/logs` 仍读 logs 目录里最新的文件——`core-*.log` 出现后它可能读到核心日志，
+  行为未改。
+
 ## 2026-11-24 桌面端「配置迁移」接口层端到端验证（并修掉一个真缺陷）
 
 - **起因**：安卓侧只能做宿主验证后，用户追问「桌面端你验证了吗」。此前的验证都在 Rust 内部
