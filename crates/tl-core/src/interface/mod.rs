@@ -327,6 +327,29 @@ pub fn router(state: Arc<AppState>) -> Router {
         // 超过 axum 默认的 2 MB 请求体上限。这里放到 8 MB——刚好容纳上限包 + JSON 外壳。
         .layer(axum::extract::DefaultBodyLimit::max(8 * 1024 * 1024))
         .layer(cors_layer())
+        // 日志放在最外层：CORS 预检与鉴权拒绝也要记录，否则"界面报 Failed to fetch"
+        // 这类问题在核心日志里完全看不见。
+        .layer(axum::middleware::from_fn(log_response))
+}
+
+/// 接口层响应日志：只记没成功的请求。
+///
+/// **路径不带 query**：容器控制台与服务终端的 WebSocket 令牌在 query 里
+/// （`auth::pty_query_token` 的注释写了原因），把整条 URI 记进日志等于把令牌写进磁盘。
+async fn log_response(request: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    let method = request.method().clone();
+    let path = request.uri().path().to_string();
+    let response = next.run(request).await;
+    let status = response.status();
+
+    if status == StatusCode::UNAUTHORIZED {
+        // 核心重启会轮换 token，前端在注入新 token 前必然打一两次 401：
+        // 这是正常时序，落到 warn 只会把真正的问题淹掉。
+        tracing::debug!(%method, %path, "请求未授权");
+    } else if status.is_client_error() || status.is_server_error() {
+        tracing::warn!(%method, %path, status = status.as_u16(), "请求失败");
+    }
+    response
 }
 
 // ─────────────────────────── 基础 ───────────────────────────
@@ -1934,6 +1957,35 @@ mod tests {
                 .is_some(),
             "普通响应也要带允许头"
         );
+    }
+
+    /// 响应日志是旁路：状态码不能被它改掉，未授权也不能被它吞成别的状态。
+    #[tokio::test]
+    async fn response_logging_is_side_effect_free() {
+        use tower::ServiceExt;
+
+        let unauthorized = test_app()
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri(format!("{API_PREFIX}/tunnels?token=leaked"))
+                    .body(axum::body::Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+        assert_eq!(unauthorized.status(), StatusCode::UNAUTHORIZED);
+
+        let missing = test_app()
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri(format!("{API_PREFIX}/no-such-route"))
+                    .header("Authorization", "Bearer token")
+                    .body(axum::body::Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
     }
 
     #[test]
