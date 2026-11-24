@@ -46,7 +46,6 @@ pub struct ShareLan {
 }
 
 struct Session {
-    phase_token: String,
     passphrase: String,
     address: String,
     stats: BundleStats,
@@ -169,7 +168,6 @@ impl ShareLan {
 
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         *guard = Some(Session {
-            phase_token: path_token,
             passphrase,
             address,
             stats,
@@ -537,7 +535,10 @@ mod tests {
             "http://192.168.1.5:8080/***"
         );
         let masked = mask_address("https://8.8.8.8:1234/other/token");
-        assert!(!masked.contains("token"), "路径里的秘密不能进日志：{masked}");
+        assert!(
+            !masked.contains("token"),
+            "路径里的秘密不能进日志：{masked}"
+        );
         assert_eq!(mask_address("不是地址"), "<无法解析的地址>");
     }
 }

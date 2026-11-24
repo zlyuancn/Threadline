@@ -142,14 +142,11 @@ impl Write for DailyWriter {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let _ = self.roll(&mut state);
 
-        match state.file.as_mut() {
-            Some(file) => {
-                if file.write_all(buf).is_err() {
-                    // 句柄坏了就扔掉，下一次写入重新打开。
-                    state.file = None;
-                }
+        if let Some(file) = state.file.as_mut() {
+            if file.write_all(buf).is_err() {
+                // 句柄坏了就扔掉，下一次写入重新打开。
+                state.file = None;
             }
-            None => {}
         }
         // 永远报告成功：写不进日志不该让业务跟着失败。
         Ok(buf.len())
