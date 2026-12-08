@@ -18,6 +18,11 @@ export const useServerAdminStore = defineStore('serverAdmin', () => {
   const error = ref('');
   /** 自动刷新（轻量采集）最近一次的失败原因：不遮页面，只在角落提示。 */
   const lightError = ref('');
+  /**
+   * full 采集的"第几次"。换机器或离开页面时 +1，让还在路上的旧响应作废。
+   * 轻量采集不参与：它们按字段合并，谁先到都不影响正确性。
+   */
+  let fullToken = 0;
 
   /**
    * 导航清单。**只有核心给**：没采到之前没有清单，页面显示骨架，
@@ -33,20 +38,36 @@ export const useServerAdminStore = defineStore('serverAdmin', () => {
    *
    * `probe` 决定采哪一块：`full` 覆盖全部（进页面、手动刷新），其余只更新对应字段。
    * 分开的意义是别用 10 秒级的数据去覆盖 1 秒级的数字，反之亦然。
+   *
+   * **换机器后，上一台机器还没回来的响应一律作废**（deva / aipc 的一次采集要十几秒才回）：
+   * 否则旧机器的数据会盖到新机器上，旧机器的失败会把新机器的 `error` / `loading` 弄乱，
+   * 表现就是侧栏永远停在「清单加载中」而正文显示「没有数据」。
    */
   async function load(id: string, probe: AdminProbe = 'full'): Promise<boolean> {
     // 换了隧道就把上一次的数据清掉：否则新机器上会闪一下旧机器的指标。
     if (serverId.value !== id) {
       serverId.value = id;
       overview.value = null;
+      error.value = '';
+      lightError.value = '';
+      loading.value = false;
+      // 上一台还没回来的 full 响应就此作废。
+      fullToken += 1;
     }
     const full = probe === 'full';
+    // 同一台机器上连点两次「刷新」：只有后发的那次算数，前一次的响应不再改状态。
+    const token = full ? ++fullToken : 0;
+    /** 这条响应还作数吗：机器没换，且（full 时）没被更新的 full 顶掉。 */
+    const current = (): boolean => serverId.value === id && (!full || token === fullToken);
     if (full) {
       loading.value = true;
       error.value = '';
     }
     try {
       const next = await adminApi.overview(id, probe);
+      if (!current()) {
+        return false;
+      }
       const prev = overview.value;
       if (full || !prev) {
         overview.value = next;
@@ -81,6 +102,9 @@ export const useServerAdminStore = defineStore('serverAdmin', () => {
       lightError.value = '';
       return true;
     } catch (e) {
+      if (!current()) {
+        return false;
+      }
       const message = e instanceof ApiFailure ? e.message : String(e);
       if (full) {
         error.value = message;
@@ -90,7 +114,8 @@ export const useServerAdminStore = defineStore('serverAdmin', () => {
       }
       return false;
     } finally {
-      if (full) {
+      // 过期请求不能替别人收尾：否则会把新机器正在跑的那次 full 的 loading 提前清掉。
+      if (full && current()) {
         loading.value = false;
       }
     }
@@ -103,6 +128,7 @@ export const useServerAdminStore = defineStore('serverAdmin', () => {
     loading.value = false;
     error.value = '';
     lightError.value = '';
+    fullToken += 1;
   }
 
   return {

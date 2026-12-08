@@ -1,5 +1,107 @@
-import { describe, expect, it } from 'vitest';
+import { createPinia, setActivePinia } from 'pinia';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiFailure } from '../api/client';
+import type { AdminModule, ServerOverview } from '../api/types';
 import { clockText, formatBytes, formatKb, formatUptime, levelClass, percent, pickableServers, rateText, usagePercent } from './serverAdmin';
+
+const api = vi.hoisted(() => ({ overview: vi.fn() }));
+
+vi.mock('../api', () => ({ adminApi: api }));
+
+const { useServerAdminStore } = await import('./serverAdmin');
+
+/** 一份够用的概览：只有 `modules` 与 `hostname` 是这几个用例关心的。 */
+function overviewOf(hostname: string, modules: AdminModule[]): ServerOverview {
+  return {
+    collected_at: '2026-12-08T07:00:00.000Z',
+    elapsed_ms: 12,
+    system: { hostname },
+    modules,
+  } as unknown as ServerOverview;
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+describe('useServerAdminStore.load：换机器后的过期响应', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    api.overview.mockReset();
+  });
+
+  it('上一台机器的慢响应不能盖到新机器上', async () => {
+    const store = useServerAdminStore();
+    const slow = deferred<ServerOverview>();
+    api.overview.mockImplementationOnce(() => slow.promise);
+
+    const stale = store.load('srv_deva');
+    // 换机器：deva 的请求还在路上（真机上要十几秒），devb 立刻就回来了。
+    api.overview.mockResolvedValueOnce(
+      overviewOf('devb', [{ id: 'containers', title: '容器', state: 'ready' } as AdminModule]),
+    );
+    await store.load('srv_devb');
+
+    expect(store.overview?.system.hostname).toBe('devb');
+    expect(store.modules.map((m) => m.id)).toEqual(['containers']);
+
+    // deva 的响应现在才到：必须被丢掉。
+    slow.resolve(overviewOf('deva', []));
+    await stale;
+
+    expect(store.overview?.system.hostname).toBe('devb');
+    expect(store.modules.map((m) => m.id)).toEqual(['containers']);
+  });
+
+  it('上一台机器的失败不能写进新机器的 error / loading', async () => {
+    const store = useServerAdminStore();
+    const slow = deferred<ServerOverview>();
+    api.overview.mockImplementationOnce(() => slow.promise);
+
+    const stale = store.load('srv_deva');
+    const pending = deferred<ServerOverview>();
+    api.overview.mockImplementationOnce(() => pending.promise);
+    const current = store.load('srv_devb');
+
+    // deva 失败：不能把 devb 正在跑的那次 full 的 loading 提前清掉，也不能写 error。
+    slow.reject(new ApiFailure(500, 'internal_error', '远端命令在 12 秒内没有结束'));
+    await stale;
+
+    expect(store.error).toBe('');
+    expect(store.loading).toBe(true);
+
+    pending.resolve(overviewOf('devb', [{ id: 'overview', title: '概览', state: 'ready' } as AdminModule]));
+    await current;
+
+    expect(store.loading).toBe(false);
+    expect(store.error).toBe('');
+    expect(store.modules.length).toBe(1);
+  });
+
+  it('同一台机器连点两次刷新：只有后发的那次算数', async () => {
+    const store = useServerAdminStore();
+    const first = deferred<ServerOverview>();
+    api.overview.mockImplementationOnce(() => first.promise);
+    const older = store.load('srv_devb');
+
+    api.overview.mockResolvedValueOnce(
+      overviewOf('devb-new', [{ id: 'overview', title: '概览', state: 'ready' } as AdminModule]),
+    );
+    await store.load('srv_devb');
+
+    first.resolve(overviewOf('devb-old', []));
+    await older;
+
+    expect(store.overview?.system.hostname).toBe('devb-new');
+    expect(store.modules.length).toBe(1);
+  });
+});
 
 describe('formatBytes', () => {
   it('keeps bytes as integers', () => {

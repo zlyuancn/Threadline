@@ -232,8 +232,10 @@ function watching(): boolean {
 function stopTimers() {
   window.clearTimeout(liveTimer);
   window.clearTimeout(diskTimer);
+  window.clearTimeout(modulesTimer);
   liveTimer = undefined;
   diskTimer = undefined;
+  modulesTimer = undefined;
 }
 
 /*
@@ -327,6 +329,35 @@ async function load() {
   // 首屏就落一个点：否则从进页面到第一拍之间，分时图是空的。
   recordLive();
   restartTimers();
+  ensureModules();
+}
+
+/*
+ * 模块清单只随 `full` 采集回来，而 `full` 失败时页面停在别的模块上就没人再要它了——
+ * 侧栏会永远显示「清单加载中…」。这里补一个有限次的重试：拿到清单就停手。
+ */
+let modulesTimer: number | undefined;
+let modulesRetries = 0;
+const MODULES_RETRY_MS = 3000;
+const MODULES_RETRY_MAX = 5;
+
+function ensureModules() {
+  window.clearTimeout(modulesTimer);
+  modulesTimer = undefined;
+  if (admin.modules.length) {
+    modulesRetries = 0;
+    return;
+  }
+  if (modulesRetries >= MODULES_RETRY_MAX) {
+    return;
+  }
+  modulesRetries += 1;
+  modulesTimer = window.setTimeout(() => {
+    modulesTimer = undefined;
+    if (!admin.modules.length && props.serverId) {
+      void load();
+    }
+  }, MODULES_RETRY_MS);
 }
 
 function onVisibility() {
@@ -340,7 +371,11 @@ function onVisibility() {
 // 切回概览立刻续上；切到别的模块（还是占位）就收手。
 watch(active, () => restartTimers(true));
 
-watch(() => props.serverId, load);
+watch(() => props.serverId, () => {
+  // 换机器：清单重试次数重新算。
+  modulesRetries = 0;
+  void load();
+});
 
 onMounted(async () => {
   document.addEventListener('visibilitychange', onVisibility);
@@ -659,7 +694,13 @@ const systemRows = computed(() => {
           />
           <span v-else-if="item.state === 'planned'" class="admin-nav-dot" />
         </button>
-        <div v-if="!admin.modules.length" class="admin-nav-empty">清单加载中…</div>
+        <div v-if="!admin.modules.length" class="admin-nav-empty">
+          <template v-if="admin.error">
+            清单没采到
+            <button class="btn" :disabled="admin.loading" @click="load">重试</button>
+          </template>
+          <template v-else>清单加载中…</template>
+        </div>
       </nav>
 
       <section class="admin-main" :class="{ 'is-terminal': active === 'terminal' }">
