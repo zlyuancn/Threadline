@@ -2,6 +2,37 @@
 
 > 只增不改。收口时从 `TODO.md` 整条搬入，带完成日期、门禁结果与详情指针。
 
+## 2026-12-08 服务器管理页采集超时与「没有数据」（v0.4.2 回归修复）
+
+- **起因**：用户报「正在用的管理页有异常」——deva 的管理页一直转圈、最后报错或显示「没有数据」。
+  两条独立根因叠在同一页上。
+- **根因 A（远端）**：deva 的 `~/.ssh/rc` 每个会话起一个 40 秒后台重试循环，握着该会话 stdout/stderr
+  管道的写端，sshd 因此把 `EOF`/`close` 推迟约 40 秒。russh 0.64 探针实测：首包 10.8ms、
+  `exit-status=0` 217.8ms（170 字节，含结束标记），而 `eof/close` 要 40.085s；管道两端对得上
+  （`rc pid=373618 fd1=pipe:[960500]` ↔ `sshd-session: root@notty`），`sshd -T` 为
+  `permituserrc yes` / `maxsessions 10`。devb 不受影响（0.06–0.53s）。**该文件按用户要求未改动**。
+- **根因 B（本项目缺陷）**：`exec_capture` 把「通道关闭」当作唯一完成信号，于是 12 秒预算必然耗尽、
+  整个 overview 500。更糟的是 russh 0.64 的 `Channel` 没有 `Drop`，超时后服务端通道泄漏——
+  探针第 11 次 `channel_open_session` 直接 `Failed to open channel (ConnectFailed)`。
+- **修法（`crates/tl-core/src/models/tunnel/engine.rs`，+285/−39）**：完成判据改为
+  **「命令跑完 + 数据收齐」，永不等通道关闭**。新增 `EXEC_TAIL_DRAIN = 500ms`、`trait ExecMessages`、
+  `push_capped`、`collect_exec`（`finished` + `drained` 两个标志，尾窗覆盖后到的那一半）、
+  `exec_timeout_message`；`exec_capture` 各阶段共用一份预算，且**总是**显式 `channel.close()`。
+  新增 5 项单测，含回归 `exec_keeps_exit_status_that_arrives_after_eof`。
+- **根因 C（前端）**：store 没有防「上一台机器的慢响应覆盖新机器」，而模块清单只来自 `probe=full`
+  且无重试。deva/aipc 一次请求要 12–23 秒，切机器后旧响应回来就把新机器盖成空。
+  `src/models/serverAdmin.ts` 加机器 id 守卫 + `fullToken` 序号（`reset()` 递增），
+  `src/views/ServerAdminView.vue` 加 `ensureModules()` 有界重试（5 次 @3s）、`stopTimers()` 清
+  `modulesTimer`、采集失败时导航显示「清单没采到 + 重试」；`serverAdmin.test.ts` 补 3 项。
+- **真机验证**（临时 `#[ignore]` 测试，验完已删）：deva 12/12 次调用全过、0.72–0.80s、
+  `code=Some(0)`、输出完整、无通道泄漏；devb 0.27s 不变。部署后走真实 HTTP 复核：
+  deva `overview?probe=full` 由 12s/500 变为 **1.07s/200**（10 个模块全 ready），
+  devb 0.53s/200，aipc 0.45s/200（此前是它自己 SSH 端口不通，现已恢复）。
+- **门禁**：`verify.ps1` 全绿（fmt 两套 / clippy 两套 / test 两套 / 前端 vitest + build / msocheck 44）。
+- **部署**：替换 `D:\ruanjian\threadline\` 下的 `tl-core.exe` 与 `Threadline.exe`（旧件留
+  `*.bak-20261208-154514`），经旧核心 `/api/v1/shutdown` 优雅停机后拉起新核心与助手；隧道自动恢复。
+  本次核心以 `stand_in`（用户身份）运行——触发 SYSTEM 计划任务需管理员权限，下次开机自启会回到 SYSTEM。
+
 ## 2026-11-24 可观测性 / 日志（待办第 5 项：安卓端落文件与导出）
 
 - **起因**：安卓端 Rust 核心**没有装任何 tracing subscriber**——`tracing_subscriber::fmt().init()` 只在
