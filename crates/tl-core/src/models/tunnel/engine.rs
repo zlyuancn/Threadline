@@ -10,7 +10,7 @@
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use russh::client;
 use russh::keys::PublicKeyOrCertificate;
@@ -836,56 +836,141 @@ pub struct ExecCapture {
 /// 单次命令的输出上限（管理页的采集脚本正常只有几十 KB）。
 const MAX_EXEC_OUTPUT: usize = 512 * 1024;
 
+/// 命令结束后的收尾窗口。
+///
+/// 正常机器上服务端紧接着就发 `EOF`，这个窗口立刻结束、不占时间；
+/// 只有服务端拖着不关通道时才会等满——`EOF` / `close` 何时发由服务端说了算。
+const EXEC_TAIL_DRAIN: Duration = Duration::from_millis(500);
+
+/// 一条 exec 通道的消息来源。
+///
+/// 抽出这一层只为可测：真实通道在"服务端不关通道"时会一直吊着，
+/// 而这正是 [`collect_exec`] 必须自己判定结束的原因。
+trait ExecMessages {
+    async fn next(&mut self) -> Option<ChannelMsg>;
+}
+
+/// 真实通道的消息来源。
+struct ChannelMessages<'a>(&'a mut russh::Channel<client::Msg>);
+
+impl ExecMessages for ChannelMessages<'_> {
+    async fn next(&mut self) -> Option<ChannelMsg> {
+        self.0.wait().await
+    }
+}
+
+/// 往缓冲里追加，超出上限的部分丢弃。
+fn push_capped(buffer: &mut Vec<u8>, data: &[u8]) {
+    if buffer.len() < MAX_EXEC_OUTPUT {
+        buffer.extend_from_slice(data);
+    }
+}
+
+/// 收一条 exec 通道的输出，**以命令结束为准，不等通道关闭**。
+///
+/// 为什么不能等 `close`：通道何时关闭由服务端说了算。只要这次会话里还有一个后代进程
+/// 开着输出管道（典型来源是 `~/.ssh/rc` 里 `&` 起来的后台任务），sshd 就不发 `EOF` / `close`——
+/// 命令早已跑完、输出也早已到齐，死等 `close` 会把一次 0.2 秒的采集拖成超时。
+///
+/// 要凑齐两件事才算收工，两者的先后顺序**服务端不保证**（真机上两种都见过）：
+/// - `finished`：命令结束了（`ExitStatus` 正常退出 / `ExitSignal` 被信号杀死）
+/// - `drained`：不会再有数据了（`Eof` / `Close` / 通道关闭）
+///
+/// 先到哪一半，另一半就只再等 `tail` 这么久——正常机器上另一半紧接着就到，几乎不占时间；
+/// 服务端拖着不给时，等满 `tail` 就收工。通道关闭（消息源返回 `None`）视为两半都齐。
+async fn collect_exec<M: ExecMessages>(messages: &mut M, tail: Duration) -> ExecCapture {
+    let mut stdout: Vec<u8> = Vec::new();
+    let mut stderr: Vec<u8> = Vec::new();
+    let mut code = None;
+    let mut finished = false;
+    let mut drained = false;
+
+    loop {
+        if finished && drained {
+            break;
+        }
+        let next = if finished || drained {
+            // 只差另一半了：给它一个收尾窗口，到点就收工。
+            match tokio::time::timeout(tail, messages.next()).await {
+                Ok(msg) => msg,
+                Err(_) => break,
+            }
+        } else {
+            messages.next().await
+        };
+
+        match next {
+            // 通道关闭：数据与结束信号都不会再来了。
+            None => break,
+            Some(ChannelMsg::Data { data }) => push_capped(&mut stdout, data.as_ref()),
+            Some(ChannelMsg::ExtendedData { data, .. }) => push_capped(&mut stderr, data.as_ref()),
+            Some(ChannelMsg::ExitStatus { exit_status }) => {
+                code = Some(exit_status);
+                finished = true;
+            }
+            // 被信号杀死：没有退出码，但命令确实结束了，不能因此吊到超时。
+            Some(ChannelMsg::ExitSignal { .. }) => finished = true,
+            Some(ChannelMsg::Eof) | Some(ChannelMsg::Close) => drained = true,
+            Some(_) => {}
+        }
+    }
+
+    ExecCapture {
+        stdout: String::from_utf8_lossy(&stdout).to_string(),
+        stderr: String::from_utf8_lossy(&stderr).to_string(),
+        code,
+    }
+}
+
+/// 超时文案：三条超时路径共用同一句，界面上看到的措辞不随阶段变化。
+fn exec_timeout_message(budget: Duration) -> String {
+    format!("远端命令在 {} 秒内没有结束", budget.as_secs())
+}
+
 /// 在**已建立**的会话上执行一条命令并收完输出。
 ///
 /// 用于服务器管理这类"借隧道这条会话问几句话"的场景：不新建连接、不占端口。
-/// 超时由底座统一给（`foundation::timeout`），这里不自建计时器。
+/// 超时由底座统一给（`foundation::timeout`），这里不自建计时器；`budget` 是
+/// 「打开通道 + 下发命令 + 命令结束」的**总**预算。
+///
+/// 通道**一定**会被显式关闭：russh 的 `Channel` 没有 `Drop`，直接丢弃不会通知服务端，
+/// 服务端会把这个通道一直留着，累计到 `MaxSessions`（OpenSSH 默认 10）就再也开不了新的。
 pub async fn exec_capture(
     session: &SessionHandle,
     command: &str,
     budget: Duration,
 ) -> Result<ExecCapture, String> {
-    let run = async {
-        let mut channel = session
-            .channel_open_session()
-            .await
-            .map_err(|e| format!("打开命令通道失败：{e}"))?;
-        channel
-            .exec(true, command.as_bytes().to_vec())
-            .await
-            .map_err(|e| format!("下发命令失败：{e}"))?;
+    use crate::foundation::timeout::with_timeout;
 
-        let mut stdout: Vec<u8> = Vec::new();
-        let mut stderr: Vec<u8> = Vec::new();
-        let mut code = None;
-        while let Some(msg) = channel.wait().await {
-            match msg {
-                ChannelMsg::Data { data } => {
-                    if stdout.len() < MAX_EXEC_OUTPUT {
-                        stdout.extend_from_slice(data.as_ref());
-                    }
-                }
-                ChannelMsg::ExtendedData { data, .. } => {
-                    if stderr.len() < MAX_EXEC_OUTPUT {
-                        stderr.extend_from_slice(data.as_ref());
-                    }
-                }
-                ChannelMsg::ExitStatus { exit_status } => code = Some(exit_status),
-                ChannelMsg::Eof | ChannelMsg::Close => {}
-                _ => {}
-            }
-        }
-
-        Ok(ExecCapture {
-            stdout: String::from_utf8_lossy(&stdout).to_string(),
-            stderr: String::from_utf8_lossy(&stderr).to_string(),
-            code,
-        })
+    let started = Instant::now();
+    let mut channel = match with_timeout(budget, session.channel_open_session()).await {
+        Ok(Ok(channel)) => channel,
+        Ok(Err(e)) => return Err(format!("打开命令通道失败：{e}")),
+        Err(_) => return Err(exec_timeout_message(budget)),
     };
 
-    crate::foundation::timeout::with_timeout(budget, run)
-        .await
-        .map_err(|_| format!("远端命令在 {} 秒内没有结束", budget.as_secs()))?
+    let remaining = budget.saturating_sub(started.elapsed());
+    match with_timeout(remaining, channel.exec(true, command.as_bytes().to_vec())).await {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => {
+            let _ = channel.close().await;
+            return Err(format!("下发命令失败：{e}"));
+        }
+        Err(_) => {
+            let _ = channel.close().await;
+            return Err(exec_timeout_message(budget));
+        }
+    }
+
+    let remaining = budget.saturating_sub(started.elapsed());
+    let collected = {
+        let mut messages = ChannelMessages(&mut channel);
+        with_timeout(remaining, collect_exec(&mut messages, EXEC_TAIL_DRAIN)).await
+    };
+    // 不管收成功还是超时都要关：超时路径上通道已经开着了，不关就是服务端的一个泄漏。
+    let _ = channel.close().await;
+
+    collected.map_err(|_| exec_timeout_message(budget))
 }
 
 /// PTY 上读到的一件事。
@@ -2104,5 +2189,166 @@ mod tests {
         assert_eq!(ProbeStage::Tcp.as_str(), "tcp");
         assert_eq!(ProbeStage::Auth.as_str(), "auth");
         assert_eq!(ProbeStage::Ok.as_str(), "ok");
+    }
+
+    // ───────────────────── exec 通道的结束判据 ─────────────────────
+
+    /// 脚本化的消息源：`hang` 为真时，队列取空后**永远不返回**——模拟
+    /// "命令早就结束、服务端却迟迟不发 EOF/close"的机器（deva 的 `~/.ssh/rc` 就是这样）。
+    struct ScriptedMessages {
+        items: std::collections::VecDeque<ChannelMsg>,
+        hang: bool,
+    }
+
+    impl ExecMessages for ScriptedMessages {
+        async fn next(&mut self) -> Option<ChannelMsg> {
+            match self.items.pop_front() {
+                Some(msg) => Some(msg),
+                None if self.hang => std::future::pending().await,
+                None => None,
+            }
+        }
+    }
+
+    fn data(text: &str) -> ChannelMsg {
+        ChannelMsg::Data {
+            data: text.as_bytes().to_vec().into(),
+        }
+    }
+
+    /// 回归用例：服务端 40 秒不关通道时，必须按**命令结束**收工。
+    ///
+    /// 真机实测（deva）：输出 10ms 到、exit-status 217ms 到、close 40.085s 才到。
+    /// 旧实现等 close，12 秒预算必然先到，于是整页报"远端命令在 12 秒内没有结束"。
+    #[tokio::test]
+    async fn exec_finishes_on_exit_status_without_waiting_for_close() {
+        let mut messages = ScriptedMessages {
+            items: [
+                data("@@t1\n"),
+                data("@@end\n"),
+                ChannelMsg::ExitStatus { exit_status: 0 },
+            ]
+            .into(),
+            hang: true,
+        };
+
+        let started = Instant::now();
+        let capture = collect_exec(&mut messages, Duration::from_millis(50)).await;
+
+        assert_eq!(capture.stdout, "@@t1\n@@end\n", "输出必须完整");
+        assert_eq!(capture.code, Some(0));
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "不能等服务端关通道：{:?}",
+            started.elapsed()
+        );
+    }
+
+    /// 结束信号之后才到的数据不能丢——这是收尾窗口存在的理由。
+    #[tokio::test]
+    async fn exec_keeps_data_arriving_after_exit_status() {
+        let mut messages = ScriptedMessages {
+            items: [
+                data("a"),
+                ChannelMsg::ExitStatus { exit_status: 0 },
+                data("b"),
+                ChannelMsg::Eof,
+            ]
+            .into(),
+            hang: false,
+        };
+
+        let capture = collect_exec(&mut messages, Duration::from_secs(5)).await;
+
+        assert_eq!(capture.stdout, "ab");
+        assert_eq!(capture.code, Some(0));
+    }
+
+    /// 服务端不发退出码、只发 EOF：照样收工，不留 code。
+    #[tokio::test]
+    async fn exec_stops_at_eof_without_exit_status() {
+        let mut messages = ScriptedMessages {
+            items: [data("x"), ChannelMsg::Eof].into(),
+            hang: true,
+        };
+
+        let capture = collect_exec(&mut messages, Duration::from_millis(50)).await;
+
+        assert_eq!(capture.stdout, "x");
+        assert_eq!(capture.code, None);
+    }
+
+    /// 被信号杀死的命令没有 `exit-status`，但也不能因此吊到超时。
+    #[tokio::test]
+    async fn exec_treats_exit_signal_as_finished() {
+        let mut messages = ScriptedMessages {
+            items: [
+                data("x"),
+                ChannelMsg::ExitSignal {
+                    signal_name: russh::Sig::TERM,
+                    core_dumped: false,
+                    error_message: String::new(),
+                    lang_tag: String::new(),
+                },
+            ]
+            .into(),
+            hang: true,
+        };
+
+        let started = Instant::now();
+        let capture = collect_exec(&mut messages, Duration::from_millis(50)).await;
+
+        assert_eq!(capture.stdout, "x");
+        assert_eq!(capture.code, None);
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "exit-signal 也算命令结束：{:?}",
+            started.elapsed()
+        );
+    }
+
+    /// 回归用例：`EOF` 先到、`exit-status` 后到时，退出码不能丢。
+    ///
+    /// 真机实测（devb）就是这个顺序——只按"先到的那一半"收工会把退出码漏掉，
+    /// 业务层"空输出 + 非零退出码 → 报采集失败"的判断就再也触发不了。
+    #[tokio::test]
+    async fn exec_keeps_exit_status_that_arrives_after_eof() {
+        let mut messages = ScriptedMessages {
+            items: [
+                data("x"),
+                ChannelMsg::Eof,
+                ChannelMsg::ExitStatus { exit_status: 3 },
+            ]
+            .into(),
+            hang: false,
+        };
+
+        let capture = collect_exec(&mut messages, Duration::from_millis(200)).await;
+
+        assert_eq!(capture.stdout, "x");
+        assert_eq!(capture.code, Some(3), "EOF 之后才到的退出码必须留下");
+    }
+
+    /// 输出上限仍然生效：缓冲一旦达到上限，后续数据整块丢弃。
+    #[tokio::test]
+    async fn exec_caps_stdout() {
+        let first = "a".repeat(MAX_EXEC_OUTPUT + 1);
+        let mut messages = ScriptedMessages {
+            items: [
+                data(&first),
+                data("tail-that-must-be-dropped"),
+                ChannelMsg::ExitStatus { exit_status: 0 },
+            ]
+            .into(),
+            hang: false,
+        };
+
+        let capture = collect_exec(&mut messages, Duration::from_millis(50)).await;
+
+        assert_eq!(capture.stdout.len(), first.len(), "已进来的那一块整块保留");
+        assert!(
+            !capture.stdout.contains("dropped"),
+            "缓冲达到上限后的数据不再进来"
+        );
     }
 }
