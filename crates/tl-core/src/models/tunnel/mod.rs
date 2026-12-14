@@ -300,6 +300,33 @@ pub struct TunnelStore {
     traffic: Mutex<HashMap<String, Arc<Traffic>>>,
     /// 状态变更广播。界面订阅它做实时刷新，不必靠高频轮询。
     changes: broadcast::Sender<()>,
+    /// 已解析的配置缓存：`None` = 未加载过。
+    ///
+    /// 为什么需要：`tunnels.json` 实测能到 288 KB，而 `list` / `apply` / `view` /
+    /// `stop_all` 等入口**每次调用都要重新读盘 + 解析一遍**。级联删除 31 条转发时，
+    /// 光 `apply` 与 `release_resources` 就各读一次——几十次同步读盘解析全部跑在
+    /// 异步 worker 上，会把整个 tokio 运行时占死，表现为「核心进程活着但控制面不应答」。
+    ///
+    /// 用**文件指纹**（修改时间 + 长度）而不是"写完就当它没变"：配置虽然只经控制 API 改，
+    /// 但测试与排障时会直接写盘，指纹对不上就重新读，缓存永远不会比磁盘旧。
+    cached: Mutex<Option<(FileStamp, TunnelsFile)>>,
+}
+
+/// 文件指纹：判断磁盘上的配置是否还是缓存里那一份。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+    modified: Option<std::time::SystemTime>,
+    len: u64,
+}
+
+impl FileStamp {
+    fn of(path: &Path) -> Option<Self> {
+        let meta = std::fs::metadata(path).ok()?;
+        Some(Self {
+            modified: meta.modified().ok(),
+            len: meta.len(),
+        })
+    }
 }
 
 impl TunnelStore {
@@ -311,6 +338,7 @@ impl TunnelStore {
             ports: Mutex::new(HashMap::new()),
             traffic: Mutex::new(HashMap::new()),
             changes: broadcast::channel(64).0,
+            cached: Mutex::new(None),
         }
     }
 
@@ -319,6 +347,19 @@ impl TunnelStore {
     }
 
     fn load(&self) -> Result<TunnelsFile> {
+        let stamp = FileStamp::of(&self.path);
+
+        // 命中缓存就直接克隆一份给调用方：调用方普遍要就地改（`apply` / `remove`），
+        // 不能把缓存里的原件交出去。
+        {
+            let cached = self.cached.lock().expect("cached lock");
+            if let (Some((cached_stamp, file)), Some(current)) = (cached.as_ref(), stamp) {
+                if *cached_stamp == current {
+                    return Ok(file.clone());
+                }
+            }
+        }
+
         let mut file = store::read_json::<TunnelsFile>(&self.path)?.unwrap_or(TunnelsFile {
             schema_version: SCHEMA_VERSION,
             items: Vec::new(),
@@ -327,12 +368,19 @@ impl TunnelStore {
         // 否则界面上"点一个开关改两条"的问题会一直存在。
         if dedupe_ids(&mut file.items) {
             let _ = self.save(&file);
+        } else {
+            *self.cached.lock().expect("cached lock") = stamp.map(|s| (s, file.clone()));
         }
         Ok(file)
     }
 
     fn save(&self, file: &TunnelsFile) -> Result<()> {
-        store::write_json_atomic(&self.path, file)
+        store::write_json_atomic(&self.path, file)?;
+        // 落盘成功后才更新缓存，且指纹取**写完之后**的：写失败时缓存仍与磁盘一致。
+        // 这里必须重新 stat，不能沿用 load 时的旧指纹——文件已经被换掉了。
+        let stamp = FileStamp::of(&self.path);
+        *self.cached.lock().expect("cached lock") = stamp.map(|s| (s, file.clone()));
+        Ok(())
     }
 
     pub fn list(&self) -> Result<TunnelList> {

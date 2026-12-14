@@ -19,6 +19,14 @@ use anyhow::{Context, Result};
 /// 重试也不保证收敛。跨进程靠重试，同进程直接排队——配置写入本来就是低频操作。
 static BUSY: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
 
+/// 等同路径的写入方让路最多多久。
+///
+/// 原来这里是无上限自旋：只要有一个写入方卡在 `ReplaceFileW`（杀毒/索引器扫文件时
+/// 能卡到秒级），其余所有写入方就跟着无限空转——而这些调用都跑在异步 worker 上，
+/// 几个 worker 被占住之后整个 tokio 运行时就停摆，表现为「核心进程活着但控制面不应答」。
+/// 加个上限：等不到就如实报错，绝不把运行时拖死。
+const ACQUIRE_BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
+
 struct PathGuard {
     path: PathBuf,
 }
@@ -30,21 +38,30 @@ impl Drop for PathGuard {
     }
 }
 
-fn acquire(path: &Path) -> PathGuard {
+fn acquire(path: &Path) -> Result<PathGuard> {
     let key = path.to_path_buf();
+    let deadline = std::time::Instant::now() + ACQUIRE_BUDGET;
     loop {
-        let mut busy = BUSY.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        if busy.insert(key.clone()) {
-            return PathGuard { path: key };
+        {
+            let mut busy = BUSY.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            if busy.insert(key.clone()) {
+                return Ok(PathGuard { path: key });
+            }
         }
-        drop(busy);
+        if std::time::Instant::now() >= deadline {
+            anyhow::bail!(
+                "等待 {} 的写入让路超时（>{:?}）：另一个写入方卡住了",
+                path.display(),
+                ACQUIRE_BUDGET
+            );
+        }
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
 }
 
 /// 原子写入任意字节：同目录临时文件 → fsync → 替换目标。
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
-    let _guard = acquire(path);
+    let _guard = acquire(path)?;
     let tmp = temp_path(path);
     {
         let mut file = fs::File::create(&tmp)

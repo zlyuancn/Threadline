@@ -106,6 +106,32 @@ pub struct ServerStore {
     /// 位置是**客户端偏好**：同一份配置在桌上与手机、在家与在外并不相同，
     /// 所以它不进 `servers.json`，由客户端在初始化/切换时告知核心。
     endpoint_mode: Mutex<EndpointKind>,
+    /// 已解析的配置缓存：`None` = 未加载过。
+    ///
+    /// 为什么需要：`keeper_loop` 每 5 秒就要 `list()` 一次判断「这条隧道还启用吗」，
+    /// 而 `list` / `exists` / `connect_params` 等入口每次都重读盘 + 解析。
+    /// 这些同步调用跑在异步 worker 上，叠上重连风暴就会把运行时占死。
+    ///
+    /// 用文件指纹（修改时间 + 长度）判定有效性：指纹对不上就重读，
+    /// 缓存永远不会比磁盘旧。
+    cached: Mutex<Option<(FileStamp, ServersFile)>>,
+}
+
+/// 文件指纹：判断磁盘上的配置是否还是缓存里那一份。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+    modified: Option<std::time::SystemTime>,
+    len: u64,
+}
+
+impl FileStamp {
+    fn of(path: &Path) -> Option<Self> {
+        let meta = std::fs::metadata(path).ok()?;
+        Some(Self {
+            modified: meta.modified().ok(),
+            len: meta.len(),
+        })
+    }
 }
 
 impl ServerStore {
@@ -116,6 +142,7 @@ impl ServerStore {
             pending: Mutex::new(HashMap::new()),
             session_errors: Mutex::new(HashMap::new()),
             endpoint_mode: Mutex::new(EndpointKind::default()),
+            cached: Mutex::new(None),
         }
     }
 
@@ -133,6 +160,18 @@ impl ServerStore {
     }
 
     fn load(&self) -> Result<ServersFile> {
+        let stamp = FileStamp::of(&self.path);
+
+        // 命中缓存就克隆一份给调用方：调用方要就地改，不能拿缓存原件。
+        {
+            let cached = self.cached.lock().expect("cached lock");
+            if let (Some((cached_stamp, file)), Some(current)) = (cached.as_ref(), stamp) {
+                if *cached_stamp == current {
+                    return Ok(file.clone());
+                }
+            }
+        }
+
         let mut file = store::read_json::<ServersFile>(&self.path)?.unwrap_or(ServersFile {
             schema_version: SCHEMA_VERSION,
             items: Vec::new(),
@@ -152,11 +191,17 @@ impl ServerStore {
             // 否则会出现第二个「本机」抢同一个 id。
             server.kind = ServerKind::Ssh;
         }
+
+        *self.cached.lock().expect("cached lock") = stamp.map(|s| (s, file.clone()));
         Ok(file)
     }
 
     fn save(&self, file: &ServersFile) -> Result<()> {
-        store::write_json_atomic(&self.path, file)
+        store::write_json_atomic(&self.path, file)?;
+        // 落盘成功后才更新缓存，指纹取写完之后的：写失败时缓存仍与磁盘一致。
+        let stamp = FileStamp::of(&self.path);
+        *self.cached.lock().expect("cached lock") = stamp.map(|s| (s, file.clone()));
+        Ok(())
     }
 
     /// 按给定 id 顺序重排，返回实际生效的顺序。

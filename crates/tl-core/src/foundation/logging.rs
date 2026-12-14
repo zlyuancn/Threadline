@@ -78,12 +78,20 @@ pub fn expired_files(names: &[String], today_days: i64, keep_days: i64) -> Vec<S
 ///
 /// 同时充当 `MakeWriter` 工厂与 `Writer`：内部状态是 `Arc<Mutex<..>>`，
 /// 每条日志事件克隆一个句柄，写的时候才取锁。
+///
+/// **取锁必须有界**：这些 `tracing` 调用大量发生在异步 worker 上（每条请求、每次
+/// 重连都记一行）。原来用 `lock()` 死等——只要有一个线程卡在写文件上（杀毒扫日志、
+/// 磁盘忙），其余所有打日志的 worker 都会跟着挂住，控制面随之不应答。
+/// 现在等不到就丢弃这一行：日志是旁路，丢一行远好过把运行时拖死。
 #[derive(Clone)]
 pub struct DailyWriter {
     dir: PathBuf,
     keep_days: i64,
     state: Arc<Mutex<State>>,
 }
+
+/// 等日志锁最多多久（超过就丢弃这一行）。
+const LOG_LOCK_BUDGET: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(Default)]
 struct State {
@@ -102,6 +110,25 @@ impl DailyWriter {
             dir: dir.into(),
             keep_days,
             state: Arc::new(Mutex::new(State::default())),
+        }
+    }
+
+    /// 有界取锁：拿不到就返回 `None`，调用方丢弃这一行。
+    fn try_lock(&self) -> Option<std::sync::MutexGuard<'_, State>> {
+        let deadline = std::time::Instant::now() + LOG_LOCK_BUDGET;
+        loop {
+            match self.state.try_lock() {
+                Ok(guard) => return Some(guard),
+                Err(std::sync::TryLockError::Poisoned(poisoned)) => {
+                    return Some(poisoned.into_inner())
+                }
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    if std::time::Instant::now() >= deadline {
+                        return None;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+            }
         }
     }
 
@@ -151,7 +178,10 @@ impl<'a> MakeWriter<'a> for DailyWriter {
 
 impl Write for DailyWriter {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        // 拿不到锁就丢弃这一行：日志是旁路，不能反过来卡住业务线程。
+        let Some(mut state) = self.try_lock() else {
+            return Ok(buf.len());
+        };
         let _ = self.roll(&mut state);
 
         if let Some(file) = state.file.as_mut() {
@@ -165,7 +195,9 @@ impl Write for DailyWriter {
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(mut state) = self.try_lock() else {
+            return Ok(());
+        };
         if let Some(file) = state.file.as_mut() {
             let _ = file.flush();
         }

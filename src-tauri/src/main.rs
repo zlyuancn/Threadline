@@ -27,6 +27,13 @@ use tauri::{AppHandle, Emitter, Manager};
 const CONTROL_FILE: &str = "control.json";
 const MAIN_WINDOW: &str = "main";
 
+/// 连续多少次探测失败才认定核心已停。
+///
+/// 单次失败不可信：核心忙时（同步落盘占住 worker）响应会掉到秒级甚至超时，
+/// 一次失败就翻脸会让面板每隔两秒闪一次「核心未运行」。3 次约 6 秒，
+/// 既能扛住偶发抖动，也不会让"核心真的没了"拖太久才显示。
+const OFFLINE_AFTER_FAILURES: u32 = 3;
+
 /// WebView2 当前是否处于渲染状态。只用于去重，避免一次拖动就把几十条
 /// `SetIsVisible` 派发到 UI 线程；初值按"窗口可见"算，与启动配置一致。
 static WEBVIEW_RENDERING: AtomicBool = AtomicBool::new(true);
@@ -197,18 +204,30 @@ fn bootstrap_snapshot() -> Option<BootstrapSnapshot> {
 ///
 /// 与面板用同一个判据（HTTP 可达），不再是"文件存在就算在跑"。
 fn core_alive() -> bool {
-    use std::io::{Read, Write};
-
     let Some(port) = control_port() else {
         return false;
     };
+    probe_healthz(port)
+}
+
+/// 探一次核心的 `/healthz`：连上 → 发请求 → **读满状态行**再判定。
+///
+/// 抽出来是为了能用本地假服务器测（判据与真实探活完全一致）。
+///
+/// 两个坑都是实测踩出来的，缺一不可：
+/// - **不能只读一次**：TCP 会分片，首包可能只有 `HTTP/1.1`，`contains(" 200 ")`
+///   直接为假——核心完全正常也判"未运行"，面板于是每隔两秒闪一次「核心未运行」。
+/// - **超时不能太短**：核心忙时（同步落盘占住 worker）响应是秒级，600ms 必然误判。
+fn probe_healthz(port: u16) -> bool {
+    use std::io::{Read, Write};
+
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-    let Ok(mut stream) = std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(400))
+    let Ok(mut stream) = std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(1000))
     else {
         return false;
     };
-    let _ = stream.set_read_timeout(Some(Duration::from_millis(600)));
-    let _ = stream.set_write_timeout(Some(Duration::from_millis(600)));
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(3000)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(1000)));
 
     let request = format!(
         "GET /api/v1/healthz HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
@@ -217,11 +236,37 @@ fn core_alive() -> bool {
         return false;
     }
 
-    let mut buf = [0u8; 32];
-    match stream.read(&mut buf) {
-        Ok(n) if n > 0 => String::from_utf8_lossy(&buf[..n]).contains(" 200 "),
-        _ => false,
+    // 读到状态行结束（\n）为止。缓冲区上限只是防御，正常响应碰不到。
+    let mut seen = Vec::with_capacity(64);
+    let mut chunk = [0u8; 64];
+    loop {
+        match stream.read(&mut chunk) {
+            // 对端关了：手里读到多少就按多少判。
+            Ok(0) => break,
+            Ok(n) => {
+                seen.extend_from_slice(&chunk[..n]);
+                if seen.contains(&b'\n') || seen.len() >= 512 {
+                    break;
+                }
+            }
+            // 超时或出错：按已经读到的判，不假装成功。
+            Err(_) => break,
+        }
     }
+
+    status_is_ok(&seen)
+}
+
+/// 只看状态行：`HTTP/1.1 200 OK` 的第二段是状态码，2xx 才算在服务。
+fn status_is_ok(raw: &[u8]) -> bool {
+    let line_end = raw.iter().position(|b| *b == b'\n').unwrap_or(raw.len());
+    let line = String::from_utf8_lossy(&raw[..line_end]);
+    matches!(
+        line.split_whitespace()
+            .nth(1)
+            .and_then(|code| code.parse::<u16>().ok()),
+        Some(200..=299)
+    )
 }
 
 /// 让 WebView2 停止 / 恢复渲染。
@@ -1594,8 +1639,31 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let handle = app.clone();
     std::thread::spawn(move || {
         let mut last: Option<bool> = None;
+        let mut confirmed: Option<bool> = None;
+        let mut failures = 0u32;
         loop {
-            let alive = core_alive();
+            if core_alive() {
+                // 探到就是探到了：恢复方向不去抖，立刻认。
+                failures = 0;
+                confirmed = Some(true);
+            } else {
+                failures = failures.saturating_add(1);
+                if failures >= OFFLINE_AFTER_FAILURES {
+                    confirmed = Some(false);
+                } else {
+                    // 单次失败不可信，核心只是忙。留在上一结论上，别让面板闪。
+                    log_debug(&format!(
+                        "probe failed ({failures}/{OFFLINE_AFTER_FAILURES})，暂不改变结论"
+                    ));
+                }
+            }
+
+            // 启动后头几次探测都失败时还没有结论：不乱发事件，等次数够了再说。
+            let Some(alive) = confirmed else {
+                std::thread::sleep(Duration::from_secs(2));
+                continue;
+            };
+
             let _ = start_probe.set_enabled(!alive);
             let _ = stop_probe.set_enabled(alive);
             if last != Some(alive) {
@@ -2168,5 +2236,91 @@ mod tests {
     fn control_port_missing_or_broken_is_none() {
         assert_eq!(parse_control_port("{ not json"), None);
         assert_eq!(parse_control_port(r#"{"status":"running"}"#), None);
+    }
+
+    #[test]
+    fn status_line_is_judged_by_its_code_not_by_a_substring() {
+        assert!(status_is_ok(b"HTTP/1.1 200 OK\r\n\r\n"));
+        assert!(status_is_ok(b"HTTP/1.1 204 No Content\r\n"));
+        assert!(!status_is_ok(b"HTTP/1.1 401 Unauthorized\r\n"));
+        assert!(!status_is_ok(b"HTTP/1.1 500 Internal Server Error\r\n"));
+        assert!(!status_is_ok(b""), "一个字节都没读到不能算在跑");
+        assert!(!status_is_ok(b"HTTP/1.1"), "只有版本号没有状态码");
+        // 状态码位置上的非数字不能被当成成功。
+        assert!(!status_is_ok(b"HTTP/1.1 OK 200\r\n"));
+    }
+
+    #[test]
+    fn healthz_probe_survives_a_fragmented_status_line() {
+        // 回归：核心完全正常，但 TCP 把状态行拆成两片。
+        // 旧实现只 read 一次 32 字节，首片只有 "HTTP/1.1" 就判"核心未运行"，
+        // 面板于是每隔两秒闪一次。必须读满状态行再判。
+        use std::io::{Read, Write};
+
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().expect("accept");
+            let mut buf = [0u8; 512];
+            let _ = socket.read(&mut buf);
+            // 故意分两片发，中间停一下逼出分片。
+            socket.write_all(b"HTTP/1.1").expect("write head");
+            socket.flush().expect("flush");
+            std::thread::sleep(Duration::from_millis(50));
+            socket
+                .write_all(b" 200 OK\r\nContent-Length: 0\r\n\r\n")
+                .expect("write tail");
+        });
+
+        assert!(probe_healthz(port), "分片的状态行必须仍判为在跑");
+        server.join().expect("server thread");
+    }
+
+    #[test]
+    fn healthz_probe_rejects_a_non_2xx_answer() {
+        use std::io::{Read, Write};
+
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().expect("accept");
+            let mut buf = [0u8; 512];
+            let _ = socket.read(&mut buf);
+            let _ = socket.write_all(b"HTTP/1.1 503 Service Unavailable\r\n\r\n");
+        });
+
+        assert!(!probe_healthz(port), "503 不能算在服务");
+        server.join().expect("server thread");
+    }
+
+    #[test]
+    fn healthz_probe_tolerates_a_slow_core() {
+        // 回归：核心忙时响应是秒级。旧实现 600ms 读超时必然误判，
+        // 表现为面板反复闪「核心未运行」而进程一直活着。
+        use std::io::{Read, Write};
+
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().expect("accept");
+            let mut buf = [0u8; 512];
+            let _ = socket.read(&mut buf);
+            // 远超旧的 600ms，但仍在新的 3s 预算内。
+            std::thread::sleep(Duration::from_millis(1500));
+            let _ = socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+        });
+
+        assert!(probe_healthz(port), "慢但健康的核必须判为在跑");
+        server.join().expect("server thread");
+    }
+
+    #[test]
+    fn healthz_probe_fails_fast_when_nothing_listens() {
+        // 端口没人听：立刻失败，不能挂满超时（探活线程每 2 秒一轮）。
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        drop(listener);
+
+        assert!(!probe_healthz(port), "没人监听必须判为不在跑");
     }
 }
