@@ -423,8 +423,9 @@ C 档（DNS 劫持）留后续。技术栈：Kotlin + Compose + Rust 共享核�
   `git.zly.m` 那个私有远端已于 2026-11-18 从 remote 中移除——它在本机配置成拉取型镜像，
   push 会被拒（`Mirror Repository zlyuancn/threadline is read-only`），留着只会让
   `git status` 长期显示 ahead 并诱导误推。
-- **测试环境状态**：本机门禁全绿（2026-11-24 末次重测：core 333 + main 11 + wake 18 + protocol 26 + mobile 3、
-  前端 22 文件 / 185 项、agent 20、`pnpm build`、clippy、fmt、msocheck 44）；
+- **测试环境状态**：本机门禁全绿（2026-12-16 重测：core 340 + main 11 + wake 18 + protocol 26 + mobile 3、
+  前端 22 文件 / 188 项、agent 25、`pnpm build`、clippy、fmt、msocheck 44；同日修复域名网关 TLS
+  连接泄漏并部署 `D:uanjian	hreadline	l-core.exe`，见 `DONE.md` 2026-12-16）；
   四条冒烟脚本（`smoke.ps1` 控制面、`smoke-agent.ps1` 托盘与单实例、`smoke-migration.ps1` 配置迁移端到端
   ——15 项、`smoke-logging.ps1` 日志落盘 / 4xx 打点 / `/logs` 只读核心日志——6 项；都起临时核心、
   不碰用户配置、App 开着也能跑）——`smoke-wake.ps1` 已随两进程改造删除。

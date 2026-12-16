@@ -2,6 +2,33 @@
 
 > 只增不改。收口时从 `TODO.md` 整条搬入，带完成日期、门禁结果与详情指针。
 
+## 2026-12-16 域名网关连接泄漏（modelhub.zly.m 大量请求失败）
+
+- **起因**：用户报 `https://modelhub.zly.m/` 大量连接失败（样式 / 轮询 / SSE 请求成片 `net::ERR_*`），
+  问是 Threadline 还是 modelhub 的问题。核查：modelhub 本机源站 `127.0.0.1:8732` 直连 40 并发全 200；
+  `tl-core` 到源站有 **64 条** ESTABLISHED 连接而 `127.0.0.2:443` 上 **0 条**客户端连接——全是无主残留，
+  正好等于单隧道上限 `MAX_CONNECTIONS = 64`。达到上限后 `serve_listener_inner` 对 accepted 连接直接 `drop`，
+  客户端在 TLS 握手阶段就看到连接中止（`openssl s_client` 读到 0 字节后 `WSAECONNABORTED`）。
+- **根因（本机缺陷）**：`pipe_through` 用 `tokio::join!` 等上下行两个方向都结束。浏览器关闭连接通常
+  不带 `close_notify`，rustls 读方向返回 `UnexpectedEof` 错误，`pipe` / `pipe_http` 经 `?` 提前返回，
+  没走到 `writer.shutdown()`；另一方向仍在 `read` 源站，而源站（Python `ThreadingHTTPServer`，
+  HTTP/1.1 keep-alive）正等下一个请求——两边互等永不结束，源站连接与 `inflight` 计数永久泄漏。
+  攒满 64 后新连接全部被丢弃（TLS 终止的域名网关 ② 都会受影响，modelhub 只是轮询/SSE 多、暴露快）。
+  旁证：`tun_halogen` 的 `last_error` 正是 `peer closed connection without sending TLS close_notify: unexpected_eof`。
+- **修法（`crates/tl-core/src/models/tunnel/engine.rs`）**：`pipe_through` 改用 `tokio::try_join!`——
+  任一方向出错立即丢弃另一方向并释放两端连接；正常半关闭仍由 `pipe` / `pipe_http` 的 `shutdown()` 传播。
+  新增 TLS 端到端回归测试 `abrupt_tls_client_disconnect_releases_keepalive_upstream`
+  （客户端 TLS 握手后写请求、直接 drop 不发 `close_notify`，断言 keep-alive 源站连接在 2 秒内释放；
+  临时改回 `join!` 实测该测试失败，修复后通过）。
+- **验证**：经网关 20 并发请求全 200；连续 **80 次**「不带 `close_notify`  abruptly drop」全部成功，
+  之后 `/` 仍 200，`tl-core → 127.0.0.1:8732` 残留连接 **0**；33 条隧道全部 running。
+- **门禁**：`scripts/verify.ps1` 全绿（2026-12-16：fmt 两套 / clippy 两套 / core 340 + main 11 + wake 18 +
+  protocol 26 + mobile 3 / 前端 22 文件 188 项 + `pnpm build` / agent 25 / msocheck 44）。
+- **部署（本机 2026-12-16）**：旧核心经 `/api/v1/shutdown` 停机 → 备份旧件为
+  `tl-core.exe.bak-20261216-155722` → 用 `target/release/tl-core.exe` 覆盖
+  `D:uanjian	hreadline	l-core.exe`（只换核心；`Threadline.exe` 未改）→ 启动助手 `--tray` 拉起核心。
+  本次核心以 `manual`（用户身份）运行，下次开机自启回到 `ThreadlineCore` 计划任务（SYSTEM）。
+
 ## 2026-12-08 服务器管理页采集超时与「没有数据」（v0.4.2 回归修复）
 
 - **起因**：用户报「正在用的管理页有异常」——deva 的管理页一直转圈、最后报错或显示「没有数据」。
