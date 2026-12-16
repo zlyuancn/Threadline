@@ -1217,7 +1217,11 @@ where
     let down = Arc::clone(&traffic);
     let up_ctx = rewrite.clone();
     let down_ctx = rewrite.clone();
-    let (to_remote, to_local) = tokio::join!(
+    // 必须 `try_join!`：任一方向出错要立刻放弃另一方向并释放两端连接。
+    // 用 `join!` 时，浏览器不带 `close_notify` 的 TLS 断开（rustls 报 `UnexpectedEof`）让上行
+    // 返回错误，但下行仍在等源站：源站 HTTP/1.1 keep-alive 正等下一个请求，两边互等不结束，
+    // 连接与 `inflight` 名额永久泄漏；攒满 `MAX_CONNECTIONS` 后所有新连接被直接丢弃。
+    tokio::try_join!(
         pipe_dir(in_read, out_write, move |n| up.add_up(n), up_ctx, true),
         pipe_dir(
             out_read,
@@ -1226,9 +1230,7 @@ where
             down_ctx,
             false
         ),
-    );
-    to_remote?;
-    to_local?;
+    )?;
     Ok(())
 }
 
@@ -1560,6 +1562,115 @@ mod tests {
         shutdown.send(true).expect("shutdown");
         let (outcome, _) = serve.await.expect("serve task");
         assert_eq!(outcome, EngineOutcome::Stopped);
+    }
+
+    /// 客户端不带 `close_notify` 断开 TLS 后，源站连接必须立刻释放。
+    ///
+    /// 回归：`pipe_through` 之前用 `join!` 等两个方向，上行 TLS 读到 `UnexpectedEof`
+    /// 报错后下行仍等源站；源站是 HTTP/1.1 keep-alive 时永远等不到下一请求，
+    /// 连接与 `inflight` 名额永久泄漏，攒满 64 后新连接被直接丢弃
+    /// （modelhub 域名入口整页请求失败）。
+    #[tokio::test]
+    async fn abrupt_tls_client_disconnect_releases_keepalive_upstream() {
+        let dir =
+            std::env::temp_dir().join(format!("threadline-engine-tls-leak-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ca = Arc::new(GatewayCa::load_or_create(&dir).expect("ca"));
+        let acceptor = tls_acceptor_for(
+            Arc::clone(&ca),
+            "home.example.com".to_string(),
+            "127.0.0.5".parse().expect("ip"),
+        )
+        .expect("acceptor");
+
+        let origin = TcpListener::bind("127.0.0.1:0").await.expect("origin");
+        let origin_addr = origin.local_addr().expect("origin addr");
+        let (seen_tx, seen_rx) = tokio::sync::oneshot::channel();
+        let origin_task = tokio::spawn(async move {
+            let (mut socket, _) = origin.accept().await.expect("accept origin");
+            let mut buf = [0u8; 128];
+            let n = socket.read(&mut buf).await.expect("read request");
+            assert!(n > 0, "请求应转发给源站");
+            let _ = seen_tx.send(());
+
+            // 模拟 HTTP/1.1 keep-alive：不主动发数据，等对端先关。
+            tokio::time::timeout(Duration::from_secs(2), async {
+                loop {
+                    let mut sink = [0u8; 64];
+                    match socket.read(&mut sink).await {
+                        Ok(0) | Err(_) => return true,
+                        Ok(_) => continue,
+                    }
+                }
+            })
+            .await
+            .unwrap_or(false)
+        });
+
+        let entry = TcpListener::bind("127.0.0.1:0").await.expect("entry");
+        let entry_addr = entry.local_addr().expect("entry addr");
+        let (shutdown, shutdown_rx) = watch::channel(false);
+        let traffic = Arc::new(Traffic::default());
+        let serve = tokio::spawn(async move {
+            serve_listener(
+                entry,
+                Upstream::Direct,
+                origin_addr.ip().to_string(),
+                origin_addr.port(),
+                0,
+                shutdown_rx,
+                Box::new(|_| {}),
+                traffic,
+                Some(acceptor),
+                None,
+                None,
+            )
+            .await
+        });
+
+        let mut roots = rustls::RootCertStore::empty();
+        let mut cursor = std::io::Cursor::new(ca.root_pem().as_bytes().to_vec());
+        for cert in rustls_pemfile::certs(&mut cursor) {
+            roots.add(cert.expect("root pem")).expect("add root");
+        }
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let client_config = rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .expect("versions")
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        let connector = tokio_rustls::TlsConnector::from(Arc::new(client_config));
+        let name = rustls::pki_types::ServerName::try_from("home.example.com".to_string())
+            .expect("server name");
+        let tcp = TcpStream::connect(entry_addr).await.expect("connect entry");
+        tcp.set_nodelay(true).expect("nodelay");
+        let mut client = connector
+            .connect(name, tcp)
+            .await
+            .expect("client handshake");
+        client
+            .write_all(
+                b"GET / HTTP/1.1
+Host: home.example.com
+
+",
+            )
+            .await
+            .expect("write");
+        seen_rx.await.expect("源站应收到请求");
+
+        // 直接 drop：不发 close_notify，模拟浏览器异常断开。
+        drop(client);
+
+        let released = origin_task.await.expect("origin task");
+        assert!(released, "客户端异常断开后源站连接不能被永久遗留");
+
+        shutdown.send(true).expect("shutdown");
+        let _ = tokio::time::timeout(Duration::from_secs(2), serve)
+            .await
+            .expect("serve task should stop")
+            .expect("serve join");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// 开关必须在管道里真正生效：关 = `Host` 原样透传，开 = 换成远端地址。
