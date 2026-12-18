@@ -78,14 +78,31 @@ pub struct TunnelRunner {
     /// 状态永远停在 Running——界面于是出现"隧道未连接，但转发运行中"。
     /// 这里记下"掉线前真正在跑的转发"，重连后按名单恢复，而不是按 auto_start 猜。
     paused: Mutex<HashMap<String, Vec<String>>>,
-    /// 建会话过程的串行锁：`ensure_session` 里"查表 → 连接 → 落表"是一个整体，
-    /// 两条转发同时启动时若不加锁会各建一条 SSH 连接（留下孤儿会话）。
-    session_lock: tokio::sync::Mutex<()>,
+    /// 建会话过程的串行锁（按 server_id）：`ensure_session` 里"查表 → 连接 → 落表"
+    /// 是一个整体，两条转发同时启动时若不加锁会各建一条 SSH 连接（留下孤儿会话）。
+    ///
+    /// 必须**按服务器**分开：一台连不上的服务器（连接/握手超时十几秒）不能把其它
+    /// 服务器的会话建立和转发启动全堵在后面。
+    session_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// 每条隧道的「切换入口 / 守护重连」串行锁：切换中途不能让守护抢着重连或提前恢复转发。
+    endpoint_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// ②（本地 TLS 终止）用的网关 CA。初始化失败时为 `None`，该档转发会明确报错而不是静默明文。
     gateway: Option<Arc<GatewayCa>>,
 }
 
 impl TunnelRunner {
+    /// 取某个 key 对应的异步锁（不存在就建一个）；调用方 clone 出 Arc 后再 `.lock().await`。
+    fn async_lock_for(
+        map: &Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+        key: &str,
+    ) -> Arc<tokio::sync::Mutex<()>> {
+        let mut map = map.lock().expect("async lock map");
+        Arc::clone(
+            map.entry(key.to_string())
+                .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))),
+        )
+    }
+
     pub fn new(
         tunnels: Arc<TunnelStore>,
         servers: Arc<ServerStore>,
@@ -100,7 +117,8 @@ impl TunnelRunner {
             sessions: Mutex::new(HashMap::new()),
             keepers: Mutex::new(HashMap::new()),
             paused: Mutex::new(HashMap::new()),
-            session_lock: tokio::sync::Mutex::new(()),
+            session_locks: Mutex::new(HashMap::new()),
+            endpoint_locks: Mutex::new(HashMap::new()),
             gateway,
         }
     }
@@ -327,6 +345,11 @@ impl TunnelRunner {
             return Ok(0);
         }
 
+        // 同一条隧道的切换与守护重连必须排队：否则守护可能在切换中途看到「会话不在」，
+        // 抢着用旧/新入口重建，并把暂停名单与恢复时机搅乱。
+        let endpoint_lock = Self::async_lock_for(&self.endpoint_locks, server_id);
+        let _endpoint_guard = endpoint_lock.lock().await;
+
         tracing::info!(server = %server_id, "切换网络入口，重建会话");
         self.pause_forwards_for(server_id).await;
         let paused = self
@@ -470,40 +493,46 @@ impl TunnelRunner {
             }
 
             if !self.session_connected(&server_id) {
-                // 先把它下面的转发停干净：监听不该继续绑在一个死会话上。
-                tracing::info!(server = %server_id, "会话不在，开始重连");
-                self.pause_forwards_for(&server_id).await;
-                match self.ensure_session(&server_id).await {
-                    Ok(_) => {
-                        backoff.reset();
-                        tracing::info!(server = %server_id, "会话已恢复");
-                        // 断线前在跑的优先恢复（不看 auto_start），再把自启的补齐。
-                        self.resume_paused_forwards(&server_id).await;
-                        self.resume_auto_start_forwards(&server_id).await;
-                    }
-                    Err(outcome) if wants_retry(&outcome) => {
-                        // 网络类问题：退避后继续试，别停在那儿假装在连。
-                        let wait = backoff.next_delay().unwrap_or(30);
-                        tracing::warn!(
-                            server = %server_id,
-                            reason = %engine::describe(&outcome),
-                            retry_in_secs = wait,
-                            "重连失败，按退避继续重试"
-                        );
-                        if wait_cancel(&mut cancel, wait).await {
+                // 与 switch_endpoint 排队；拿到锁后再确认一次，可能切换刚把会话建好了。
+                let endpoint_lock = Self::async_lock_for(&self.endpoint_locks, &server_id);
+                let _endpoint_guard = endpoint_lock.lock().await;
+                if !self.session_connected(&server_id) {
+                    // 先把它下面的转发停干净：监听不该继续绑在一个死会话上。
+                    tracing::info!(server = %server_id, "会话不在，开始重连");
+                    self.pause_forwards_for(&server_id).await;
+                    match self.ensure_session(&server_id).await {
+                        Ok(_) => {
+                            backoff.reset();
+                            tracing::info!(server = %server_id, "会话已恢复");
+                            // 断线前在跑的优先恢复（不看 auto_start），再把自启的补齐。
+                            self.resume_paused_forwards(&server_id).await;
+                            self.resume_auto_start_forwards(&server_id).await;
+                        }
+                        Err(outcome) if wants_retry(&outcome) => {
+                            // 网络类问题：退避后继续试，别停在那儿假装在连。
+                            let wait = backoff.next_delay().unwrap_or(30);
+                            tracing::warn!(
+                                server = %server_id,
+                                reason = %engine::describe(&outcome),
+                                retry_in_secs = wait,
+                                "重连失败，按退避继续重试"
+                            );
+                            drop(_endpoint_guard);
+                            if wait_cancel(&mut cancel, wait).await {
+                                return;
+                            }
+                            continue;
+                        }
+                        Err(outcome) => {
+                            // 指纹未确认 / 认证被拒：重试一万次也不会变，
+                            // 还会把服务器惹到封 IP。停下来等人处理。
+                            tracing::warn!(
+                                server = %server_id,
+                                reason = %engine::describe(&outcome),
+                                "重连放弃：这类失败不会自行恢复"
+                            );
                             return;
                         }
-                        continue;
-                    }
-                    Err(outcome) => {
-                        // 指纹未确认 / 认证被拒：重试一万次也不会变，
-                        // 还会把服务器惹到封 IP。停下来等人处理。
-                        tracing::warn!(
-                            server = %server_id,
-                            reason = %engine::describe(&outcome),
-                            "重连放弃：这类失败不会自行恢复"
-                        );
-                        return;
                     }
                 }
             }
@@ -655,7 +684,8 @@ impl TunnelRunner {
         &self,
         server_id: &str,
     ) -> Result<SessionHandle, engine::EngineOutcome> {
-        let _guard = self.session_lock.lock().await;
+        let session_lock = Self::async_lock_for(&self.session_locks, server_id);
+        let _guard = session_lock.lock().await;
 
         {
             let sessions = self.sessions.lock().expect("sessions lock");
@@ -1037,6 +1067,16 @@ fn forwards_to_resume(items: &[tl_protocol::TunnelView], server_id: &str) -> Vec
 mod tests {
     use super::*;
     use crate::models::tunnel::engine::FailurePhase;
+
+    #[test]
+    fn session_locks_are_independent_per_server() {
+        let map: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>> = Mutex::new(HashMap::new());
+        let a1 = TunnelRunner::async_lock_for(&map, "srv_a");
+        let a2 = TunnelRunner::async_lock_for(&map, "srv_a");
+        let b = TunnelRunner::async_lock_for(&map, "srv_b");
+        assert!(Arc::ptr_eq(&a1, &a2), "同一台服务器共用一把锁");
+        assert!(!Arc::ptr_eq(&a1, &b), "不同服务器不能互相堵住");
+    }
 
     #[test]
     fn only_auto_start_forwards_that_are_down_get_resumed() {
