@@ -2,6 +2,214 @@
 
 > 只增不改。收口时从 `TODO.md` 整条搬入，带完成日期、门禁结果与详情指针。
 
+## 2026-12-18 网络位置地址跟随、外网切内网恢复、手机导入冲突与图标分组导出
+
+- **桌面端隧道表单只留两栏地址**：`src/views/HomeView.vue` 删「主机」栏，只保留「内网入口」「外网入口」；`src/models/endpoints.ts` 新增 `primaryEndpoint`、`draftFromEndpoints(endpoints, fallbackHost?, fallbackPort?)`（旧配置无 `endpoints` 时把 `host:port` 回显到两条入口），至少填一条入口才能保存，`host:port` 由第一条有主机的入口派生。`endpoints.test.ts` 增 2 项。
+- **卡片 / 管理页 / 设置页地址随网络位置切换**：`endpoints.ts` 新增 `currentEndpointAddress(server, mode)`（无 `endpoints` 回退 `host:port`，缺入口返回 null）；`HomeView.vue` 的 `selectedAddress`、`checkKnown` 与 `AllForwardsView.vue`、`ServerAdminView.vue`、`SettingsView.vue` 的服务器地址显示均改用当前入口。
+- **修复外网切内网后转发不恢复**：根因是 `TunnelRunner.session_lock` 全局一把锁，连不上的 `srv_devb`（端口 33304 握手超时十几秒）堵住 `srv_deva` 的会话建立与转发恢复，守护重连与切换入口无互斥。`crates/tl-core/src/business/tunnel_runner.rs` 改为 `session_locks` / `endpoint_locks` 按 `server_id` 分锁（`async_lock_for`），`keeper_loop` 与 `switch_endpoint` 排队、拿锁后再确认会话状态；新增单测 `session_locks_are_independent_per_server`。
+- **修复手机端导入端口冲突**：桌面多条转发都是 `127.0.0.1:443` 靠域名区分，手机端丢域名后 `in_app=false` 固定 `127.0.0.1`，`ntfy` 占 `127.0.0.1:443` 后 `agent` 报端口占用。`crates/tl-core/src/business/mobile_import.rs` 的 `create_forward` 在 mobile 且 `in_app=false` 时，若 `config_conflict("127.0.0.1", port, "", None)` 有冲突则 `allocate_loopback_host()` 另取回环地址；新增单测 `mobile_import_avoids_loopback_port_conflict_between_non_app_forwards`。
+- **导出 / 分享带图标**：`BundleForward`（`crates/tl-protocol/src/bundle.rs`）新增 `#[serde(default, skip_serializing_if = "String::is_empty")] pub icon: String`；`mobile_export.rs` 复制 `forward.icon`，`mobile_import.rs` 的 `create_forward` 使用 `forward.icon.clone()`；`tl-mobile` 的 `TunnelInfo` 加 `icon`；安卓 `AppsScreen.kt` 新增 `AppIcon` / `decodeDataIcon`（解析 `data:image/...;base64,`，失败回退 `Glyph` 首字）。手机版本 0.1.3（code 4）。
+- **手机端应用分组与顺序**：`TunnelInfo` 加 `group`；`BundleDocument` 加 `#[serde(default, skip_serializing_if = "Vec::is_empty")] pub app_groups: Vec<AppGroup>`；导出带 `services.tunnels.app_groups()?.items`；导入后按包内清单 `set_app_groups`（保留本地仍被引用的组）；`tl-mobile` 新增 `AppGroupInfo { name, order }` 与 `list_app_groups()`；`CoreRepository` 的 `CoreSnapshot.appGroups` 读 `listAppGroups()` 按 `order` 排序；`AppsScreen.kt` 按核心清单排序组（清单没有的按首次出现，「未分组」最后，多组或非未分组时显示组标题）。手机版本 0.1.5（code 6）。
+- **验证与产物**：`cargo test -p tl-core -p tl-protocol -p tl-mobile` 通过（346 / 11 / 4 / 26）；`pnpm test` 191 项通过；`pnpm tauri build --no-bundle` 后已替换 `D:\ruanjian\threadline\` 的 `Threadline.exe` 与 `tl-core.exe`（备份 `*.bak-20261218-*`）；`gradlew :app:assembleRelease :app:assembleDebug` 通过，release 用 debug keystore 签名（`tmp/data/apk/Threadline-release.apk`），真机 `adb install -r` 安装 0.1.5 并确认应用图标 / 空列表 / 导出图标与分组顺序。
+- **新待办（同日用户提出）**：`docs/TODO.md` 增「手机端域名访问（C 档 DNS，绝不 root）」排队待办与 A2.1「手机端添加应用转发（不支持添加 SSH 隧道）」；另记录下一项功能「HTTPS 本地 TLS 终止」。
+
+## 2026-12-18 安卓包移除演示数据并补桌面图标
+
+- **背景**：用户在新手机（REDMI K80 Ultra）装 debug 包后问「安装包怎么自带很多配置数据」「这个安装包没有图标」。
+- **移除演示数据**：删除 `android/app/src/main/java/cn/zly/threadline/core/DemoData.kt`；`CoreRepository.readCore` 不再在 debug 空白时注入演示条目，`CoreSnapshot.demo` 字段、`AppsScreen` 的「演示数据」标注、`DebugAutomationReceiver` 的 `demo` 输出、`build.gradle.kts` 的 `buildConfig` 注释一并去掉；`docs/TESTPLAN.md` A-08 改为「不注入演示数据」（debug 与 release 空白时均空列表）。
+- **补应用图标**：`AndroidManifest.xml` 的 `<application>` 原来没有 `android:icon` 且 `res/` 下无图标。新增自适应图标：`res/values/colors.xml`（`ic_launcher_background #2563EB`）、`res/drawable/ic_launcher_foreground.xml`（白色双节点连线矢量）、`res/mipmap-anydpi-v26/ic_launcher.xml`（background/foreground/monochrome），manifest 加 `android:icon` 与 `android:roundIcon`（minSdk 26，纯自适应图标即可）。
+- **给用户的包**：`./gradlew :app:assembleRelease :app:assembleDebug` 通过；release 未签名，用 `apksigner` + 本机 debug keystore 签名（与 debug 包同签名，可覆盖安装），产物放 `tmp/data/apk/Threadline-release.apk`（26,310,891 B，原 `Threadline-debug.apk` 已删）；`aapt2 dump badging` 显示 `application-icon-*` 指向图标资源，APK 内无 `DemoData` / `DebugAutomationReceiver`。
+- **未做**：`verify.ps1` 与真机复验（图标显示 / 空列表）待用户装后确认再补。
+
+## 2026-12-18 桌面端配置迁移界面验证（G-01 / G-02 / G-03 / G-04 / G-08）与分享倒计时修复
+
+- **G-01 导出到文件（通过）**：设置 → 配置迁移 →「导出…」保存框默认名 `2026-12-18-配置.tlmobile`；
+  保存成功前界面不出现口令；导出后文件 1963 B、开头 `TLMB`，对话框显示「文件已保存 … 包含 2 台服务器 / 31 条服务 / 2 条凭据」，
+  核心日志 `配置包已组装 servers=2 forwards=31 credentials=2`。
+- **G-02 口令揭示与关窗拦截（通过）**：点「显示口令」出现 32 位口令（`ECJOEOIUOGSYHVDTRSAQ6YOR4GU2YJ74`）+ 口令二维码；
+  未看口令直接关闭弹「口令还没看」（「仍然关闭 / 查看口令」）。
+- **G-03 / G-04 文件导入预览与错口令（通过）**：导入同一文件，错口令被核心拒（400 `auth_failed`「口令不对，或文件已损坏」，
+  日志 `配置包打开失败 code="auth_failed"`，不落盘）；正确口令预览显示「覆盖 2 台 deva、devb / 新增 0 台 / 保留 0 台 /
+  凭据 2 条 / 将断开并按其新配置重连：deva」，未确认落盘。核心 `/mobile/preview` 复验同结果。
+- **导出/分享包含「应用」转发**：`mobile_export::document` 导出所选 SSH 服务器名下的**全部**转发
+  （`in_app=true` 与 `false` 都带，保留 `in_app` / `group` / `open_path` / `scheme` / `remote_scheme` 等字段），
+  只排除内置「本机」条目；导出到文件与分享到局域网共用同一 `export`。当前配置 33 条转发中属于两台 SSH 服务器的 31 条全部在包里
+  （其中 20 条 `in_app=true`）。
+- **G-08 五分钟无操作自动关（发现并修复一个真 bug）**：原 `ShareLanDialog.vue` 在每秒轮询返回时也调 `touch()` 重置计时器，
+  导致**永不自动关闭**；进入口令态还 `clearIdle()` 清掉计时器。修复：仅用户操作（`pointerdown`/`keydown`）或状态真正变化
+  （`active`/`phase`/`address`/`passphrase` 变化）才续 5 分钟，轮询同状态不重置；口令态照常计时；
+  新增底部倒计时（`m:ss`）与进度条（`role=progressbar`）。
+- **G-08 自动化复验（通过，无人工）**：用 `agent-browser` 打开 vite 开发页连真实核心，点「开始分享」后界面显示
+  「窗口将在 4:54 后自动关闭」、进度条 `aria-valuenow=98`，4 秒后变 `4:49` / `96`（轮询未重置）；
+  核心日志 21:05:19 开始、21:10:19 关闭（正好 5 分钟），`GET /mobile/share` 回 `active:false`，端口 14620 已释放，弹窗隐藏。
+- **验证**：`pnpm test` 22 文件 / 188 项、`pnpm build` 通过；`pnpm tauri build --no-bundle` 重新构建出 `src-tauri/target/release/Threadline.exe`
+  （已修复分享倒计时）。⚠️ `D:\ruanjian\threadline\Threadline.exe` 仍是旧构建，需关闭桌面端后替换再重启。
+
+## 2026-12-18 安卓后台保活引导（A-48）
+
+- **背景**：用户担心切后台被电池优化 / MIUI 省电策略断开，且此前只有一条「允许后台运行」入口，省电策略 / 自启动 / 最近任务上锁全靠用户自己记。
+- **改动**：
+  - 新增 `android/app/src/main/java/cn/zly/threadline/ui/keepalive/KeepAliveRules.kt`（纯规则：小米系判定、步骤列表、完成/剩余计数，JVM 可测）与 `KeepAliveGuide.kt`（设置页清单 `KeepAliveSection` + 应用/隧道页提醒横幅 `KeepAliveBanner`）。
+  - 清单步骤：① 电池优化「不优化」——按 `PowerManager.isIgnoringBatteryOptimizations` 自动检测（状态「已开启 / 未开启」，可点「去系统设置」）；小米/红米（MIUI / HyperOS）另加 ② 省电策略「无限制」、③ 允许自启动——MIUI 把这两项存在 `com.miui.powerkeeper` / 安全中心私有数据里，无公开查询接口，文案写「待确认 / 已确认」并在卡片注明「带勾选的步骤系统没有查询接口」，提供「打开应用信息」直达按钮与手动确认勾选。「最近任务上锁」不是必需项也不可探测，仅作卡片底部建议提示、不计入进度。手动确认存 SharedPreferences（`threadline` 的 `keepalive_<step>`），`ON_RESUME` 重新检查电池优化与确认状态。
+  - `SettingsScreen` 用清单替换旧单条入口，并支持从横幅点「去设置」切到设置 tab 后滚到清单；`AppScaffold` 接横幅回调；`AppsScreen` / `TunnelsScreen` 顶部显示「后台保活还没设置好（还差 N 项）」横幅，全部完成后自动消失。
+  - 新增单测 `KeepAliveRulesTest`（6 项：小米系判定 / 步骤列表 / 仅电池优化自动检测 / 自动与手动完成判定）；`docs/TESTPLAN.md` 新增 A-48。
+- **验证**：`gradlew :app:testDebugUnitTest :app:assembleDebug` 通过；真机（Redmi K70E / Android 16）装 debug 包核对设置页「后台保活」清单显示「还有 2 项没设置」、首步「已开启（自动检测）」、手动项「待确认」与说明文案，应用页顶部显示横幅「后台保活还没设置好（还差 2 项）…去设置」；`scripts/verify.ps1` 全绿；`assembleRelease` 通过且 release dex 无 `DebugAutomationReceiver` / `tl_tab`。
+- **人工真机复验（通过，A-48）**：用户把系统里省电策略设为「无限制」、自启动设为「允许」并在清单勾选两项（另在最近任务上锁）后：`shared_prefs/threadline.xml` 记录 `keepalive_miui_battery_policy=true`、`keepalive_miui_autostart=true`；应用页顶部横幅消失；`am force-stop` 杀进程重开后设置页显示「后台保活已设置好：切后台或息屏时系统不会限制隧道连接。」、电池优化「已开启」，确认记录持久化。
+- **边界 / 未做**：非小米设备只有电池优化一项。实测 `dumpsys deviceidle whitelist` 可读到 `user,cn.zly.threadline,10304`（电池优化）；`cmd appops get` / `settings list` / `dumpsys package` 均无 MIUI 省电策略、自启动状态可读，故这两项只能手动确认。旧版遗留的 `keepalive_recent_tasks_lock=false` 键已不被读取（无害）。
+
+## 2026-12-18 安卓扫码通道真机点检（A-32 / A-33 / A-34 / A-35 / A-36 / A-37 / A-38 / A-39）
+
+- **环境**：Redmi K70E / Android 16 / arm64-v8a，Wi-Fi `zlyuan`（192.168.28.60），本机 `192.168.28.213`；
+  临时 `tl-core`（`tmp/data/phone-e2e`，`--manual`）+ 临时二维码展示页 `tmp/scripts/qr-server.mjs`
+  （127.0.0.1:18090，读 `tmp/data/qr-current.json` 画码，每 600ms 轮询），debug APK 覆盖安装。
+- **A-32 扫码取包（通过）**：扫地址码 → 界面「局域网分享 · 618 B」，日志 `局域网取包成功：618 字节`，
+  桌面分享自动切口令态（`phase=passphrase`）。
+- **A-35 扫口令码自动解密（通过）**：扫口令码 → 未点「解密并预览」自动进入确认改动页
+  （新增 1 台「本机测试」，随包带来 1 条登录材料）。
+- **A-33 地址码一次性（通过）**：同一地址码再扫 → 提示「reason=地址已失效：请对方点「重新生成」后再扫」，
+  不转圈。
+- **A-36 错口令（通过）**：扫 32 位错误口令码 → 提示「口令不对，或文件已损坏。口令是电脑上显示的 32 位，
+  可带连字符粘贴。」；界面停在原地不自动重试，`files/core` 无 `servers.json` 落盘。
+- **A-37 扫错码不退出（通过）**：扫 `https://example.com/` → 扫码页提示「这不是 Threadline 的二维码
+  （只认 http:// 局域网地址或 32 位口令）」，界面仍停在扫码页、相机继续工作。
+- **A-34 非私网地址（通过）**：干净导入页（无已取到的包）扫 `http://8.8.8.8:1234/s/x` → 提示
+  「reason=这个地址不在局域网内（仅支持同一局域网导入）」，界面仍「还没有配置包」。
+  （注：已有包时再扫地址码会走「配置包已经取到了：接下来扫口令码，或手动粘口令」分支，不重新取包。）
+- **A-38 相机权限与释放（通过，修复一处 UX 缺陷）**：
+  - 撤销相机权限后进入扫码页 → 显示「没有相机权限就扫不了码…」与按钮「授予相机权限」，App 不崩。
+  - **缺陷**：权限被系统标成 `USER_FIXED`（拒绝且不再询问）时再调权限申请会立刻返回拒绝，按钮看似无反应。
+    **修复**（`ScanScreen.kt`）：拒绝且系统不再弹框时按钮改为「去系统设置授权」并跳 `ACTION_APPLICATION_DETAILS_SETTINGS`，
+    页面说明同步改为「相机权限已被拒绝：点下面的按钮会跳到系统设置…」；加 `LifecycleEventObserver` 在
+    `ON_RESUME` 重新检查权限，从设置授权回来直接进相机。
+  - 复验：授权后进入相机预览，点「关闭」退出后 `dumpsys media.camera` 显示 `DISCONNECT`（20:20:51 CONNECT →
+    20:20:55 DISCONNECT），状态栏相机指示熄灭。
+  - 备注：MIUI 不允许 `adb shell pm revoke` 运行时权限（`SecurityException: REVOKE_RUNTIME_PERMISSIONS`），
+    该步由用户在系统设置里手动关权限。
+- **A-39 断网扫地址码（通过）**：手机开飞行模式扫地址码 → 立即提示「reason=连不上 192.168.28.213:13491
+  （Network is unreachable (os error 101)）」，导入页仍「还没有配置包」，电脑端分享仍停在 address 阶段未被消费。
+  （首次误扫到浏览器后台冻结页面留下的旧码 `8.8.8.8`，切前台后复扫通过。）
+- **另一处修复（扫码页旋转丢状态）**：横屏扫码触发配置变化 → `MainActivity` 重建导致导入页已取到的包 / 口令 / 预览
+  清空。`AndroidManifest.xml` 的 `MainActivity` 加
+  `android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"` 后不再重建。
+- **A-17 备注**：尝试给通知加 `NotificationCompat.BigTextStyle().bigText(summary)` 以期 MIUI 显示「停止全部」
+  动作按钮，实测仍不显示；用户明确「别管他」不再验证。该 `BigTextStyle` 改动目前保留在 `CoreService.kt` 中。
+- **门禁**：`scripts/verify.ps1` 全绿（`Local gate GREEN.`）；`gradlew :app:assembleRelease` 通过且 release dex
+  无 `DebugAutomationReceiver` / `tl_tab` 等调试组件。
+- **清理**：临时核心 / 二维码服务 / 测试 SSH / 测试 Web 进程均已停止；手机飞行模式已关、Wi-Fi 恢复；
+  `run-as` 清空 `files/core`、`automation-result.txt`、`profileInstalled`。
+- **仍人工 / 未做**：桌面端 G-01 / G-02 / G-08、日志页 L-09 / L-10、终端 U-42…U-44（不在本轮授权范围）；
+  A-17 通知「停止全部」按钮点击（用户说不管）；HTTPS 本地 TLS 终止（下一项功能，已拍板）；Android 0.1.0 发版（暂不需要）。
+
+## 2026-12-18 安卓真机点检补测（A-10 / A-16 非 in_app / A0 飞行模式）+ debug 自动化广播
+
+- **背景**：上一轮收尾时 `am force-stop` 清掉了 MIUI 的无障碍授权，且 `settings put secure` 被 MIUI 拒；
+  改用 shell 侧 `uiautomator runtest` 驱动时，`UiDevice.click` / `UiObject.click` 同样被
+  `INJECT_EVENTS` 拦（`InputManagerGlobal.injectInputEvent → UiAutomationConnection.injectInputEvent`），
+  于是补了 **debug-only 自动化广播入口**（不依赖无障碍与输入注入）：
+  - `android/app/src/debug/java/cn/zly/threadline/DebugAutomationReceiver.kt`：导出广播，动作
+    `import`（file + pass）/ `toggleServer`（name）/ `stopAll` / `dump`（核心快照），结果写
+    `files/automation-result.txt` 供 `run-as` 读取；`verify.ps1` 的 debug 隔离禁名清单加入 `DebugAutomationReceiver`。
+  - `MainActivity` 读 debug-gated `tl_tab` extra（`apps` / `tunnels` / `settings`）传给
+    `AppScaffold(initialTab)`，release 恒为 null。release APK 实测不含 `DebugAutomationReceiver` /
+    `TlAccessibilityService` / `ControlServer` / `tl_tab`。
+- **A-10 核心失败可见（通过）**：`run-as` 删 `files/core` 并 `chmod 500 files` 后
+  `am start --es tl_tab settings`：设置页顶部显示错误原文
+  `reason=数据目录不可用（/data/user/0/cn.zly.threadline/files/core）：Permission denied (os error 13)`，
+  页头与其余内容正常渲染（不白屏、不静默），logcat `核心启动失败：reason=数据目录不可用…`；随后恢复 `chmod 700 files`。
+- **A-16 非 `in_app` 真机复验（通过）**：新包 `e2e4-2026-12-18.tlmobile` 含服务A/B/C（`in_app=true`）与
+  服务D（`in_app=false`，桌面侧带 `domain=nas.example.com`、`domain_host=127.0.0.2`）。导入后落盘：
+  A/B/C → `127.0.0.2` / `.3` / `.4`，D → `127.0.0.1:18084` 且 `domain=""`、`domain_host=""`；
+  隧道页显示 `服务D 127.0.0.1:18084 → 127.0.0.1:18084`；服务器 `enabled=false` 不自动连。
+- **A0 飞行模式 30s 恢复（通过）**：4 条服务 `running`（含 `auto_start=false` 的服务D）后
+  `cmd connectivity airplane-mode enable`（Wi-Fi disabled）约 30s：核心日志
+  `会话断开：暂停这些转发，重连后按名单恢复 forwards=4 ids=["tun___A","tun___B","tun___C","tun___D"]`，
+  随后 `重连失败，按退避继续重试 retry_in_secs=1 / 2 / 4 / 8 / 16 / 30`（上限 30s）；期间隧道状态为
+  `stopped` + `lastError=SSH 会话已断开：转发已暂停，重连后自动恢复`，通知 `0 / 4`。关闭飞行模式
+  （Wi-Fi 自动恢复）后 26s：`SSH 会话已建立` → `会话已恢复` → `按掉线前的名单恢复转发 forwards=4` →
+  4 条 `转发进入运行中（握手完成）`，通知 `4 / 4`，手机 `nc 127.0.0.2:18081` / `127.0.0.3:18082`
+  均 `HTTP/1.1 200 OK`。注：会话级断线走的是「暂停转发 + 会话退避重连」，隧道状态呈 `stopped`（带暂停说明），
+  退避体现在日志 `retry_in_secs` 与重连节奏；恢复名单按掉线前实际在跑的转发（不看 `auto_start`）。
+- **门禁**：`scripts/verify.ps1` 全绿（`Local gate GREEN.`）；`gradlew :app:assembleRelease` 通过且 release dex
+  无调试组件。新增临时脚本 `tmp/scripts/add-noninapp.py`（gitignore）。
+- **清理**：临时 SSH / Web / 临时核心进程均已停止，端口 22 / 18081 / 18082 / 18921 已释放；手机 App 数据经
+  `run-as` 清空（`files/core`、`automation-result.txt`、`e2e4.tlmobile`、`profileInstalled`），
+  `/data/local/tmp` 与 `/sdcard/ui*.xml` 已删；`/sdcard/Download` 的旧测试包仍留待确认（见工作区 `docs/TODO.md` 待清理）。
+- **仍人工 / 未做**：A-17 通知动作「停止全部」按钮点击、扫码通道 A-32…A-39、桌面端 G-01 / G-02 / G-08、
+  日志页 L-09 / L-10、终端 U-42…U-44；HTTPS 本地 TLS 终止；Android 0.1.0 发版（release 未签名未发布）。
+
+## 2026-12-18 安卓真机点检（A-13 / A-14 / A-15 / A-16 / A-17 / A-05）
+
+- **真机环境**：Redmi K70E（`2311DRK48C`）/ Android 16 / arm64-v8a，Wi-Fi `zlyuan`（192.168.28.60），
+  `adb devices` 在线；debug APK（含本轮全部改动）覆盖安装，清空 App 数据后全新导入。临时联调环境均在
+  `tmp/scripts/`（已 gitignore）：`test-sshd.py`（asyncssh，22 端口，接受任意密码，主机密钥指纹
+  `SHA256:IUt9pd1wvw6CzgJ0NAzLYUYYKVx/LMWUBuLT6zC0SxA`）、`test-web.mjs`（`127.0.0.1:18081/18082` 两个
+  测试面板 + WebSocket 回声 + Cookie 写入）、临时 `tl-core`（独立数据目录 `tmp/data/phone-e2e` 经 `/mobile/export`
+  出带凭据与指纹的包，含 3 条 `in_app` HTTP 服务）；`phone-ctl.mjs` 走 debug 无障碍通道驱动界面。
+- **A-13 解除导入（通过）**：隧道卡头「⋯ → 解除导入」弹出二次确认「解除导入「本机测试」？会删除这台服务器、名下 3 条
+  服务，以及只被它引用的本地登录材料。手机上不可恢复，电脑端不受影响。」；点取消后 `servers.json` / `tunnels.json`
+  与界面均未变；确认后卡片消失、`servers.json` / `tunnels.json` 为空、`credentials.dat` 由 502 → 122 字节（凭据随删），
+  核心日志 `已解除导入的服务器`。
+- **A-14 进程重启恢复（通过）**：会话启用且 3 条服务 `running`（通知 `正在运行 3 / 3 条服务`）后
+  `am force-stop cn.zly.threadline` 杀进程再启动；日志依次 `核心已启动（安卓）` → `建立 SSH 会话` → `启动转发`
+  A/B/C → `启动恢复完成 failures=0` → 3 条全部 `转发进入运行中（握手完成）`；通知恢复 `3 / 3`；
+  手机侧 `nc 127.0.0.2:18081` 取到 `HTTP/1.1 200 OK`（数据面确实恢复）。
+- **A-15 内置浏览器（通过）**：应用页点「服务A」磁贴 → 自动启用会话 / 拉起服务并进入内置浏览器加载
+  `http://127.0.0.2:18081`（服务未起时也能自动拉起）；页面内「进入第二页」链接可点、WebSocket 回声
+  「收到 hello-服务A」；点地址栏弹 toast「本地入口地址，不可编辑」；点刷新触发重载（测试服务端收到 `GET /`）；
+  返回键先 `goBack` 回上一页、到顶关闭回应用页；SSH 断开时页面就地显示「面板打不开 + net::ERR_CONNECTION_RESET
+  + 地址」及关闭 / 重试按钮（不白屏），重试可恢复。
+- **A-16 回环别名与 Cookie 隔离（通过）**：导入后两条 `in_app` 服务分别落盘 `127.0.0.2:18081` / `127.0.0.3:18082`
+  （追加第三条 `.4:18083`）；两条面板分别打开不白屏、WebSocket 均通；服务A 写 Cookie `panel=服务A`，服务B 写
+  `panel=服务B`，再回服务A 仍是 `panel=服务A`（互不顶掉）；服务端日志同时可见两 host 各自的 Cookie。
+  `in_app=false` 固定 `.1` 与丢弃域名仍由 `mobile_import` 单测覆盖。
+- **A-17 通知 / 保活 / 失败提示（通过，除动作点击）**：通知摘要随状态实时变化（`2 / 2` → 停一条 `1 / 2` →
+  再启 `2 / 2` → 停会话 `0 / 2` → `3 / 3`），通知含动作「停止全部」（`dumpsys notification` 确认 action +
+  PendingIntent）；设置页未豁免时显示可点「允许后台运行」入口并跳系统电池设置（无静默申请弹窗），
+  `cmd deviceidle whitelist +cn.zly.threadline` 豁免后回前台显示「已忽略电池优化：系统不会因为省电限制后台连接。」；
+  3 条服务失败时隧道页顶部出现「有 3 条服务连续连接失败，可能是系统后台限制或网络不可达。最近原因：SSH 握手失败：
+  端口 22 没有回应 SSH 握手（对方不是 SSH 服务？），详情：Connection reset by peer (os error 104)」。
+  **未自动验证**：通知动作「停止全部」的按钮点击——MIUI 通知折叠态无法展开、`adb shell input` 被
+  `INJECT_EVENTS` 拦、`CoreService` 未导出 `am` 起不来，留人工在通知栏点一下（逻辑为 `CoreService.onStartCommand`
+  收到 `STOP_ALL` 调 `CoreRepository.stopAll`，与已验的会话关闭路径一致）。
+- **A-05 / A-27（通过）**：可达 SSH 上会话总开关关 → 组内全部停转发 / 断会话 / `servers.json enabled=false` /
+  通知 `0 / 2`；再开 → 建会话、组内全部进入 `running` / 通知 `2 / 2`；导入后 `enabled=false` 不自动连接。
+- **清理**：临时 SSH / Web / 临时核心进程均已停止；手机 `files/core` 与 `profileInstalled` 经 `run-as` 清空恢复
+  首次启动状态（`am force-stop` 同时清掉了 MIUI 的无障碍授权，需要自动化点检时再手动开启）；
+  `adb forward tcp:9099` 已移除。**本轮无代码改动**，只改文档；三批代码改动仍待提交。
+- **仍未做 / 待人工**：A-17 通知动作点击、A-10（构造核心起不来）、扫码通道 A-32…A-39、A0 飞行模式 30s 恢复、
+  桌面端 G-01 / G-02 / G-08、日志页 L-09 / L-10、终端 U-42…U-44；HTTPS 本地 TLS 终止（https 入口明确报不支持）；
+  Android 0.1.0 发版（release 未签名未发布）。
+
+## 2026-12-18 安卓 A3 / A4 / A5 代码侧收口
+
+- **A3 内置浏览器**：新增 `ui/browser/BrowserUrl.kt`（纯件 + JVM 单测）与 `BrowserScreen.kt`（单页单实例 WebView：JS / DOM storage / `mediaPlaybackRequiresUserGesture=false`、不做请求代理、地址栏只读点击提示、刷新、返回先 `goBack` 再关闭、加载失败显示原因与重试、离开暂停并销毁）；`CoreRepository.ensureRunning` 点磁贴时按需启用会话 / 启动服务并轮询到 `running`（2.5 秒超时给原因），`AppsScreen` 磁贴显示「连接中…」。
+- **回环别名分配**：`TunnelStore::allocate_loopback_host` 复用 `127.0.0.2–254` 池（跨 `domain_host`/`local_host` 查重，池满报错不回落 `.1`）；`mobile_import::apply` 按 `cfg(target_os = "android")` 走 `apply_with(mobile=true)`：`in_app` 服务分配独立回环地址、非 `in_app` 固定 `127.0.0.1`、丢弃域名入口（安卓不做域名）；桌面导入路径保持原语义。`network_security_config.xml` 逐条列出 `127.0.0.1`–`127.0.0.254`（254 条 + localhost）。
+- **A4 前台服务**：`CoreService` 收集 `CoreRepository.state` 实时更新通知摘要「正在运行 N / M 条服务」，新增「停止全部」动作（`CoreRepository.stopAll` 停所有在跑服务并关已启用会话）；设置页「后台保活」检查电池优化豁免状态（回前台自动刷新），未豁免给出可点入口跳系统设置、不静默申请；隧道页 ≥3 条服务处于 error / backoff / needs_trust 时顶部提示「可能是系统后台限制」并带最近 `last_error`。
+- **A5 门禁**：`ControlServer.kt` / `TlAccessibilityService.kt` / `SpikeActivity.kt` / `WebSpikeActivity.kt` 与 `accessibility_service_config.xml` 移到 `android/app/src/debug/`，对应清单声明移到 `src/debug/AndroidManifest.xml`（release 合并清单实测 0 处引用，debug 合并清单保留 3 处）；`tools/msocheck/msocheck.mjs` 新增 R7（`crates/tl-mobile/src` 禁止 `::internal`、`if`/`matches!`/`match` 状态判定、`bail!`，selftest 51 项）；`scripts/verify.ps1` 新增 `cargo ndk -t arm64-v8a -o tmp\data\jniLibs build -p tl-mobile --release --lib` 与 `gradlew :app:testDebugUnitTest` 两关，并加 `android debug-only isolation` 静态检查（`src/main` 下出现四个 debug 组件名或清单引用即红）。
+- **门禁**：`scripts/verify.ps1` 全绿（`Local gate GREEN.`，退出码 0；含新增 NDK + Gradle 两关）；`gradlew :app:assembleDebug :app:assembleRelease` 通过；核心 `mobile_import` 9 项（新增回环分配 + 回收用例）、Kotlin JVM 单测（原 12 项 + `BrowserUrlTest` 2 项）通过。
+- **未做 / 待真机**：HTTPS 本地 TLS 终止（https 入口当前给明确原因）；A-15 / A-16 / A-17 / A-14 真机点检（设备离线）；Android 仍未发版（0.1.0、release 未签名未发布）。
+
+## 2026-12-18 安卓 A2 收尾：解除导入 + 进程重启恢复（代码侧）
+
+- **解除导入**：核心新增 `business::mobile_import::remove_imported`（停并删名下全部服务 → `forget_server` 停守护/断会话 → `servers.remove` → 凭据仍被别的服务器引用则保留，否则删）；门面导出 `remove_server`；Kotlin `CoreRepository.removeServer` + 隧道卡头「⋯ → 解除导入」+ 二次确认（写明会删服务器、名下 N 条服务与本地登录材料）；`TESTPLAN` 新增 A-13。
+- **进程重启恢复**：核心新增 `Services::on_mobile_startup`（与 `on_startup` 共用隧道广播桥，不碰桌面 hosts 自检；调 `runner.startup_autostart` 恢复已启用会话与 `auto_start` 服务）；门面导出 `startup_restore`（异步、立刻返回，不阻塞首屏）；`CoreRepository.start` 就绪后调用。此前 `subscribe` 只听 `Services` 级广播、没有隧道广播桥，keeper 退避/重连状态变化不会推给界面，此次一并补上。`TESTPLAN` 新增 A-14。
+- **不做**：主机密钥 TOFU 确认弹窗——按 2026-11-23 设计修订「包内指纹是信任锚，手机端无 TOFU 确认环节」；包内无指纹时界面只展示核心错误原因，需在桌面端连接一次后重新导出。
+- **单测**：核心 +3（解除导入级联删除 / 共用凭据保留 / 不存在报错，`mobile_import` 8 项全绿）；门面测试补 `remove_server`（服务器 + 服务 + 凭据删净、不存在报 Failed）与 `startup_restore` 调用（门面 4 项）。
+- **门禁**：`scripts/verify.ps1` 全绿（core 全部含新增 3 项 / main 11 / wake 18 / protocol 26 / mobile 4、前端 22 文件 188 项、agent 25、msocheck 44）；`cargo ndk -t arm64-v8a -o tmp/data/jniLibs build -p tl-mobile --release --lib` + 重新生成 Kotlin 绑定 + `gradlew :app:testDebugUnitTest :app:assembleDebug`（12 项 Kotlin 单测，BUILD SUCCESSFUL）。
+- **待真机**：A-13 / A-14（当前无设备在线）。
+
+## 2026-12-18 安卓真机点检（A1.4 / A1.5 文件通道 / 日志）与两处缺陷修复
+
+- **真机环境**：Redmi K70E（`2311DRK48C`）/ Android 16 / arm64-v8a，经 debug-only 无障碍调试通道（`adb forward tcp:9099 localabstract:tl-control`）驱动界面与读写设备日志；APK 覆盖安装用 `adb install -r`（无 SIM 卡时曾报 `INSTALL_FAILED_USER_RESTRICTED`，装过一次后放行）。测试包由临时 `tl-core`（独立数据目录）经 `/mobile/export` 生成、推到 `/sdcard/Download/`，走系统文件选择器导入。
+- **点检通过**（`docs/TESTPLAN.md`）：A-01 / A-02 / A-03 / A-04 / A-06 / A-08 / A-09 / A-20 / A-21 / A-22 / A-23 / A-25 / A-26 / A-29 / A-30 / A-31 / A-41 / A-42 / A-43 / A-44 / A-45 / A-46 / A-47（导入 / 错口令路径；A-47 的局域网取包路径待扫码联调）。
+  - A-43：预置 `core-2026-12-08.log` / `mobile-2026-12-10.log`（8/10 天前）在 App 重启后被清掉；`core-2026-12-15.log`、`mobile-2026-12-17.log`、当天两份与别人的 `agent.log` 保留。
+  - 敏感串复查：日志全文搜不到各测试包口令、分享 token、密码明文；`credentials.dat` `strings` 无明文密码（A-29）。
+- **缺陷 1（已修）**：`crates/tl-mobile/src/core.rs` 的 `endpoint_text()` 只从 `server.endpoints` 找，空数组（旧配置 / 没带入口的包）返回 `None`，界面显示「没有内网 / 外网入口」，与核心 `models::server::endpoint_for()`（空 `endpoints` 两种位置都回退 `host:port`）不一致。改为空入口回退 `host:port`；补单测 `endpoint_mapping_matches_core_fallback_rules`（空 → 两态 `host:port`；只配外网 → 内网仍为 `None`，不静默回退）。真机复验卡片显示 `192.168.28.213:22 · dev`。
+- **缺陷 2（已修）**：导入后服务器 `enabled=false`（A-27 不自动拨号），手机端原先把组开关 / 单条开关直接调 `start_tunnel`，核心 `tunnel_runner` 以「隧道未启用：请先在「隧道」页启用这条隧道」拒绝，而 `tl-mobile` 没有会话级接口、手机界面也没有会话级开关（A2.2 才规划），导致导入的配置在手机上永远连不上。修法：`tl-mobile` 导出 `set_server_enabled(server_id, enabled)`（透传 `Services::set_server_enabled`，返回恢复启动的转发条数）；`CoreRepository.toggleServer` 改为会话级开关（开：`setServerEnabled(true)` 再拉起组内每条服务；关：先停组内服务再 `setServerEnabled(false)`），`setTunnelRunning` 启动单条前若会话未启用先启用；首次连接失败时刷新快照（`enabled` 意图已落盘、开关保持开）并展示原因；`TunnelsScreen` 卡头开关绑定 `server.enabled`，状态点按 `allRunning / server.enabled / stopped` 区分。Kotlin 绑定由 `uniffi-bindgen` 从 NDK release `.so` 重新生成。
+- **真机复验（缺陷 2）**：点卡头开关 → `servers.json` 写入 `enabled=true`、核心日志出现真实连接尝试（测试机 `192.168.28.213:22` 不可达 → `Network is unreachable`）与 keeper 退避重试（1/2/4/8s）；再点 → 日志「会话停止」、`enabled=false`；单条服务开关 → 自动启用所属会话（`srv______ enabled=true`）并尝试连接；卡头开关 / 错误原因展示正常。
+- **门禁**：`cargo fmt -p tl-mobile -- --check`、`cargo clippy -p tl-mobile --all-targets -- -D warnings`、`cargo test -p tl-mobile`（4 项）全绿；`gradlew.bat :app:testDebugUnitTest :app:assembleDebug` 通过（12 项 Kotlin 单测 + APK 29.75 MB）。
+- **仍未做**：扫码通道 A-32…A-39 需真人用相机对电脑屏 / 权限弹窗点检；A-10（核心起不来）需构造失败环境；A-05 / A-27 的「可达 SSH 服务器上 running」需真实可达服务器复验；进程重启后已启用会话自动恢复属 A2/A4（手机 `init` 目前不调 `startup_autostart`）；桌面端 G-01 / G-02 / G-08 纯界面项待点。
+
 ## 2026-12-16 域名网关连接泄漏（modelhub.zly.m 大量请求失败）
 
 - **起因**：用户报 `https://modelhub.zly.m/` 大量连接失败（样式 / 轮询 / SSE 请求成片 `net::ERR_*`），
@@ -26,7 +234,8 @@
   protocol 26 + mobile 3 / 前端 22 文件 188 项 + `pnpm build` / agent 25 / msocheck 44）。
 - **部署（本机 2026-12-16）**：旧核心经 `/api/v1/shutdown` 停机 → 备份旧件为
   `tl-core.exe.bak-20261216-155722` → 用 `target/release/tl-core.exe` 覆盖
-  `D:uanjian	hreadline	l-core.exe`（只换核心；`Threadline.exe` 未改）→ 启动助手 `--tray` 拉起核心。
+  `D:
+uanjian	hreadline	l-core.exe`（只换核心；`Threadline.exe` 未改）→ 启动助手 `--tray` 拉起核心。
   本次核心以 `manual`（用户身份）运行，下次开机自启回到 `ThreadlineCore` 计划任务（SYSTEM）。
 
 ## 2026-12-08 服务器管理页采集超时与「没有数据」（v0.4.2 回归修复）
