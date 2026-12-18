@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 自适应图标前景：两端节点 + 中间一条「引线」，对应 Threadline（引线）的本地端口隧道。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 左节点 -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M38,44 A10,10 0 1,1 38,64 A10,10 0 1,1 38,44 Z" />
+    <!-- 右节点 -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M70,44 A10,10 0 1,1 70,64 A10,10 0 1,1 70,44 Z" />
+    <!-- 中间引线 -->
+    <path
+        android:pathData="M48,54 L60,54"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="5"
+        android:strokeLineCap="round" />
+    <!-- 节点内圆点（挖空观感：用背景色小圆） -->
+    <path
+        android:fillColor="#2563EB"
+        android:pathData="M38,50 A4,4 0 1,1 38,58 A4,4 0 1,1 38,50 Z" />
+    <path
+        android:fillColor="#2563EB"
+        android:pathData="M70,50 A4,4 0 1,1 70,58 A4,4 0 1,1 70,50 Z" />
+</vector>

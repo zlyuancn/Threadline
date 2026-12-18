@@ -263,6 +263,7 @@ mod tests {
                     in_app: true,
                     auto_start: false,
                     app_order: None,
+                    icon: String::new(),
                 }],
             }],
             credentials: vec![tl_protocol::bundle::BundleCredential {
@@ -272,6 +273,7 @@ mod tests {
                 secret: "hunter2".to_string(),
                 passphrase: None,
             }],
+            app_groups: Vec::new(),
         }
     }
 

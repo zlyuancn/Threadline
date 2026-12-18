@@ -21,7 +21,9 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,6 +36,7 @@ import cn.zly.threadline.core.EndpointMode
 import cn.zly.threadline.ui.Hint
 import cn.zly.threadline.ui.ScreenHeader
 import cn.zly.threadline.ui.SectionTitle
+import cn.zly.threadline.ui.keepalive.KeepAliveSection
 import cn.zly.threadline.ui.theme.TlColors
 import uniffi.tl_mobile.buildInfo
 
@@ -50,8 +53,19 @@ fun SettingsScreen(
     onOpenImport: () -> Unit,
     onOpenLogs: () -> Unit,
     onRefresh: () -> Unit,
+    scrollToKeepAlive: Boolean = false,
+    onKeepAliveScrolled: () -> Unit = {},
 ) {
     val coreVersion = remember { runCatching { buildInfo() }.getOrDefault("核心未加载") }
+    val scroll = rememberScrollState()
+    // 从提醒横幅点「去设置」进来时，等首帧布局完成再滚到底部，让「后台保活」清单露出来。
+    LaunchedEffect(scrollToKeepAlive) {
+        if (!scrollToKeepAlive) return@LaunchedEffect
+        withFrameNanos { }
+        withFrameNanos { }
+        if (scroll.maxValue > 0) scroll.animateScrollTo(scroll.maxValue)
+        onKeepAliveScrolled()
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         ScreenHeader(
@@ -62,7 +76,7 @@ fun SettingsScreen(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scroll)
                 .padding(horizontal = 16.dp, vertical = 4.dp),
         ) {
             if (snapshot.error != null || snapshot.note != null) {
@@ -121,6 +135,9 @@ fun SettingsScreen(
                 }
             }
 
+            SectionTitle("后台保活")
+            KeepAliveSection()
+
             SectionTitle("诊断")
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -153,10 +170,7 @@ fun SettingsScreen(
                     SettingItem(title = "核心", detail = coreVersion)
                     HorizontalDivider(color = TlColors.Line)
                     Column(modifier = Modifier.padding(14.dp)) {
-                        Hint(
-                            "手机端只消费电脑端下发的配置：不新建服务器、不改凭据。" +
-                                "内置浏览器与前台保活仍在 A3 / A4 的后续阶段。",
-                        )
+                        Hint("手机端只消费电脑端下发的配置：不新建服务器、不改凭据。")
                     }
                 }
             }

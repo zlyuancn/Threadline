@@ -737,15 +737,23 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_tl_mobile_checksum_func_install_keystore(
     ): Int
+    external fun uniffi_tl_mobile_checksum_func_list_app_groups(
+    ): Int
     external fun uniffi_tl_mobile_checksum_func_list_servers(
     ): Int
     external fun uniffi_tl_mobile_checksum_func_list_tunnels(
     ): Int
     external fun uniffi_tl_mobile_checksum_func_preview_bundle(
     ): Int
+    external fun uniffi_tl_mobile_checksum_func_remove_server(
+    ): Int
     external fun uniffi_tl_mobile_checksum_func_set_endpoint_mode(
     ): Int
+    external fun uniffi_tl_mobile_checksum_func_set_server_enabled(
+    ): Int
     external fun uniffi_tl_mobile_checksum_func_start_tunnel(
+    ): Int
+    external fun uniffi_tl_mobile_checksum_func_startup_restore(
     ): Int
     external fun uniffi_tl_mobile_checksum_func_stop_tunnel(
     ): Int
@@ -821,15 +829,23 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_tl_mobile_fn_func_install_keystore(`cipher`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
+    external fun uniffi_tl_mobile_fn_func_list_app_groups(uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_tl_mobile_fn_func_list_servers(uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_tl_mobile_fn_func_list_tunnels(uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_tl_mobile_fn_func_preview_bundle(`bytes`: RustBuffer.ByValue,`passphrase`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_tl_mobile_fn_func_remove_server(`serverId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     external fun uniffi_tl_mobile_fn_func_set_endpoint_mode(`mode`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_tl_mobile_fn_func_set_server_enabled(`serverId`: RustBuffer.ByValue,`enabled`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Int
     external fun uniffi_tl_mobile_fn_func_start_tunnel(`id`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_tl_mobile_fn_func_startup_restore(uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_tl_mobile_fn_func_stop_tunnel(`id`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
@@ -974,6 +990,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_tl_mobile_checksum_func_install_keystore() and 0xFFFF) != 47693) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_tl_mobile_checksum_func_list_app_groups() and 0xFFFF) != 28099) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_tl_mobile_checksum_func_list_servers() and 0xFFFF) != 50458) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -983,10 +1002,19 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_tl_mobile_checksum_func_preview_bundle() and 0xFFFF) != 46514) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_tl_mobile_checksum_func_remove_server() and 0xFFFF) != 53554) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_tl_mobile_checksum_func_set_endpoint_mode() and 0xFFFF) != 42439) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_tl_mobile_checksum_func_set_server_enabled() and 0xFFFF) != 41072) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_tl_mobile_checksum_func_start_tunnel() and 0xFFFF) != 10326) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_tl_mobile_checksum_func_startup_restore() and 0xFFFF) != 63004) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_tl_mobile_checksum_func_stop_tunnel() and 0xFFFF) != 24708) {
@@ -1752,6 +1780,47 @@ public object FfiConverterTypeForward: FfiConverter<Forward, Long> {
 
 
 /**
+ * 应用分组清单（按桌面端排好的顺序）；空串组名不在其中。
+ */
+data class AppGroupInfo (
+    var `name`: kotlin.String
+    , 
+    var `order`: kotlin.Int
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeAppGroupInfo: FfiConverterRustBuffer<AppGroupInfo> {
+    override fun read(buf: ByteBuffer): AppGroupInfo {
+        return AppGroupInfo(
+            FfiConverterString.read(buf),
+            FfiConverterInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: AppGroupInfo) = (
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterInt.allocationSize(value.`order`)
+    )
+
+    override fun write(value: AppGroupInfo, buf: ByteBuffer) {
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterInt.write(value.`order`, buf)
+    }
+}
+
+
+
+/**
  * 确认后落盘的结果。
  */
 data class BundleAppliedInfo (
@@ -2212,6 +2281,16 @@ data class TunnelInfo (
     var `openPath`: kotlin.String
     , 
     var `note`: kotlin.String
+    , 
+    /**
+     * 自定义图标（`data:image/...`）；空串表示没有，界面用名称首字兜底。
+     */
+    var `icon`: kotlin.String
+    , 
+    /**
+     * 应用分组名；空串 = 未分组。
+     */
+    var `group`: kotlin.String
     
 ){
     
@@ -2243,6 +2322,8 @@ public object FfiConverterTypeTunnelInfo: FfiConverterRustBuffer<TunnelInfo> {
             FfiConverterInt.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
         )
     }
 
@@ -2261,7 +2342,9 @@ public object FfiConverterTypeTunnelInfo: FfiConverterRustBuffer<TunnelInfo> {
             FfiConverterBoolean.allocationSize(value.`autoStart`) +
             FfiConverterInt.allocationSize(value.`appOrder`) +
             FfiConverterString.allocationSize(value.`openPath`) +
-            FfiConverterString.allocationSize(value.`note`)
+            FfiConverterString.allocationSize(value.`note`) +
+            FfiConverterString.allocationSize(value.`icon`) +
+            FfiConverterString.allocationSize(value.`group`)
     )
 
     override fun write(value: TunnelInfo, buf: ByteBuffer) {
@@ -2280,6 +2363,8 @@ public object FfiConverterTypeTunnelInfo: FfiConverterRustBuffer<TunnelInfo> {
             FfiConverterInt.write(value.`appOrder`, buf)
             FfiConverterString.write(value.`openPath`, buf)
             FfiConverterString.write(value.`note`, buf)
+            FfiConverterString.write(value.`icon`, buf)
+            FfiConverterString.write(value.`group`, buf)
     }
 }
 
@@ -2683,6 +2768,34 @@ public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.Str
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeAppGroupInfo: FfiConverterRustBuffer<List<AppGroupInfo>> {
+    override fun read(buf: ByteBuffer): List<AppGroupInfo> {
+        val len = buf.getInt()
+        return List<AppGroupInfo>(len) {
+            FfiConverterTypeAppGroupInfo.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<AppGroupInfo>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeAppGroupInfo.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<AppGroupInfo>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeAppGroupInfo.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeServerInfo: FfiConverterRustBuffer<List<ServerInfo>> {
     override fun read(buf: ByteBuffer): List<ServerInfo> {
         val len = buf.getInt()
@@ -2825,6 +2938,20 @@ public object FfiConverterSequenceTypeTunnelInfo: FfiConverterRustBuffer<List<Tu
     
 
         /**
+         * 应用分组清单（顺序与桌面端一致；导入配置包时随包更新）。
+         */
+    @Throws(MobileException::class) fun `listAppGroups`(): List<AppGroupInfo> {
+            return FfiConverterSequenceTypeAppGroupInfo.lift(
+    uniffiRustCallWithError(MobileException) { _status ->
+    UniffiLib.uniffi_tl_mobile_fn_func_list_app_groups(
+    
+        _status)
+}
+    )
+    }
+    
+
+        /**
          * 服务器（= 隧道）列表。手机上只读，配置只能从导入通道进来。
          */
     @Throws(MobileException::class) fun `listServers`(): List<ServerInfo> {
@@ -2872,6 +2999,22 @@ public object FfiConverterSequenceTypeTunnelInfo: FfiConverterRustBuffer<List<Tu
     
 
         /**
+         * 解除导入：删掉一台从配置包导入的服务器（连同名下服务、会话与只被它引用的本地凭据）。
+         *
+         * 规则全在核心 `business::mobile_import::remove_imported`；门面只做调用与错误映射。
+         */
+    @Throws(MobileException::class) fun `removeServer`(`serverId`: kotlin.String)
+        = 
+    uniffiRustCallWithError(MobileException) { _status ->
+    UniffiLib.uniffi_tl_mobile_fn_func_remove_server(
+    
+        
+        FfiConverterString.lower(`serverId`),_status)
+}
+    
+    
+
+        /**
          * 告诉核心「我现在在内网还是外网」：它会按新入口重连正在连着的会话。
          *
          * 位置是**客户端偏好**（存手机本地），核心只在内存里记着。
@@ -2889,6 +3032,25 @@ public object FfiConverterSequenceTypeTunnelInfo: FfiConverterRustBuffer<List<Tu
     
 
         /**
+         * 会话级开关：启用/停用一台服务器的 SSH 会话（= 桌面「隧道」的启用开关）。
+         *
+         * 启用时核心建会话并恢复 `auto_start` 的转发，返回恢复启动的转发条数；
+         * 停用时断开会话、连带停止名下转发。首次连接失败会报错，但意图已落盘、keeper 继续退避重试。
+         */
+    @Throws(MobileException::class) fun `setServerEnabled`(`serverId`: kotlin.String, `enabled`: kotlin.Boolean): kotlin.UInt {
+            return FfiConverterUInt.lift(
+    uniffiRustCallWithError(MobileException) { _status ->
+    UniffiLib.uniffi_tl_mobile_fn_func_set_server_enabled(
+    
+        
+        FfiConverterString.lower(`serverId`),
+        FfiConverterBoolean.lower(`enabled`),_status)
+}
+    )
+    }
+    
+
+        /**
          * 启动一条服务。已在跑时幂等（规则在核心的状态机里）。
          */
     @Throws(MobileException::class) fun `startTunnel`(`id`: kotlin.String)
@@ -2898,6 +3060,22 @@ public object FfiConverterSequenceTypeTunnelInfo: FfiConverterRustBuffer<List<Tu
     
         
         FfiConverterString.lower(`id`),_status)
+}
+    
+    
+
+        /**
+         * 安卓端的进程启动编排：接上状态广播桥，并按用户意图恢复已启用的会话与 `auto_start` 服务。
+         *
+         * 异步执行、立刻返回：首次连接可能等上几秒超时，不能卡住界面启动。
+         * 恢复过程中的状态变化会经 `CoreListener::changed()` 推回界面。
+         */
+    @Throws(MobileException::class) fun `startupRestore`()
+        = 
+    uniffiRustCallWithError(MobileException) { _status ->
+    UniffiLib.uniffi_tl_mobile_fn_func_startup_restore(
+    
+        _status)
 }
     
     

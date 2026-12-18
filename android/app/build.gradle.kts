@@ -12,8 +12,8 @@ android {
         applicationId = "cn.zly.threadline"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 6
+        versionName = "0.1.5"
 
         ndk {
             // 首发只发 arm64-v8a（设计「风险」节：四个 ABI 的 .so 会让 APK 太大）。
@@ -29,7 +29,6 @@ android {
 
     buildFeatures {
         compose = true
-        // 演示数据只在 debug 里注入（见 ui/DemoData.kt），release 必须拿到空数据。
         buildConfig = true
     }
 

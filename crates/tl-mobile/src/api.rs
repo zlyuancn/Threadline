@@ -45,6 +45,17 @@ pub struct TunnelInfo {
     pub app_order: i32,
     pub open_path: String,
     pub note: String,
+    /// 自定义图标（`data:image/...`）；空串表示没有，界面用名称首字兜底。
+    pub icon: String,
+    /// 应用分组名；空串 = 未分组。
+    pub group: String,
+}
+
+/// 应用分组清单（按桌面端排好的顺序）；空串组名不在其中。
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct AppGroupInfo {
+    pub name: String,
+    pub order: i32,
 }
 
 /// 切「内网 / 外网」的结果：换了几条、哪几条没换过来。

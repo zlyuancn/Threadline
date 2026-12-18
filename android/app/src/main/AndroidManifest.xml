@@ -15,6 +15,8 @@
 
     <application
         android:name=".TlApp"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
         android:label="Threadline"
         android:networkSecurityConfig="@xml/network_security_config"
         android:usesCleartextTraffic="false">
@@ -36,39 +38,16 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
-        <!-- 仅 debug 包启用的自动化通道：小米的「USB 调试（安全设置）」要 SIM 卡，
-             adb shell input 被 INJECT_EVENTS 拦死，无障碍是免 root 的替代路径。 -->
-        <service
-            android:name=".TlAccessibilityService"
-            android:exported="true"
-            android:label="Threadline 控制（仅调试）"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/accessibility_service_config" />
-        </service>
-
-        <!-- spike 页面保留为验证工具，不再是产品入口（也不导出）。 -->
-        <activity
-            android:name=".WebSpikeActivity"
-            android:exported="false"
-            android:label="Threadline Web Spike"
-            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
-
-        <activity
-            android:name=".SpikeActivity"
-            android:exported="false"
-            android:theme="@android:style/Theme.Material.Light.DarkActionBar" />
+        <!-- 仅 debug 包启用的自动化通道（无障碍 + 控制服务）与 spike 页面：
+             源码与清单声明都在 src/debug/，release 包不得包含它们（A5 门禁）。 -->
 
         <activity
             android:name=".MainActivity"
             android:exported="true"
             android:label="Threadline"
             android:theme="@android:style/Theme.Material.Light.NoActionBar"
-            android:windowSoftInputMode="adjustResize">
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

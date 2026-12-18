@@ -1,5 +1,8 @@
 package cn.zly.threadline.ui.apps
 
+import android.graphics.BitmapFactory
+import android.util.Base64
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,10 +27,13 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -37,8 +43,11 @@ import cn.zly.threadline.core.EndpointMode
 import cn.zly.threadline.ui.ModeSwitch
 import cn.zly.threadline.ui.ScreenHeader
 import cn.zly.threadline.ui.StatusDot
+import cn.zly.threadline.ui.keepalive.KeepAliveBanner
 import cn.zly.threadline.ui.theme.TlColors
 import uniffi.tl_mobile.TunnelInfo
+
+private const val UNGROUPED = "未分组"
 
 /**
  * 首屏 = 应用磁贴：只放 `inApp` 的服务。
@@ -48,12 +57,27 @@ import uniffi.tl_mobile.TunnelInfo
 @Composable
 fun AppsScreen(
     snapshot: CoreSnapshot,
+    connectingId: String?,
     onSwitchMode: (EndpointMode) -> Unit,
     onOpenImport: () -> Unit,
     onOpenApp: (TunnelInfo) -> Unit,
+    onOpenKeepAlive: () -> Unit,
 ) {
     val apps = snapshot.tunnels.filter { it.inApp }.sortedBy { it.name }
     val running = apps.count { it.state == "running" }
+    // 分组：按转发自己的 group 归组；组序以核心的分组清单为准（与桌面端一致），
+    // 清单里没有的组按首次出现排，空组名归「未分组」并排到最后。
+    val byGroup = apps.groupBy { it.group.trim().ifEmpty { UNGROUPED } }
+    val orderedNames = buildList {
+        snapshot.appGroups.forEach { name ->
+            if (name != UNGROUPED && name in byGroup && name !in this) add(name)
+        }
+        byGroup.keys.forEach { name ->
+            if (name != UNGROUPED && name !in this) add(name)
+        }
+        if (UNGROUPED in byGroup) add(UNGROUPED)
+    }
+    val groups = orderedNames.map { it to byGroup.getValue(it) }
 
     Column(modifier = Modifier.fillMaxSize()) {
         ScreenHeader(
@@ -61,11 +85,17 @@ fun AppsScreen(
             subtitle = buildString {
                 append("${apps.size} 个应用")
                 if (apps.isNotEmpty()) append(" · $running 个在跑")
-                if (snapshot.demo) append(" · 演示数据")
             },
         ) {
             ModeSwitch(mode = snapshot.endpointMode, onChange = onSwitchMode)
             TextButton(onClick = onOpenImport) { Text("导入") }
+        }
+
+        if (snapshot.servers.isNotEmpty()) {
+            KeepAliveBanner(
+                onOpenGuide = onOpenKeepAlive,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+            )
         }
 
         if (apps.isEmpty()) {
@@ -83,8 +113,25 @@ fun AppsScreen(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            items(apps, key = { it.id }) { tunnel ->
-                AppTile(tunnel = tunnel, onClick = { onOpenApp(tunnel) })
+            groups.forEach { (group, members) ->
+                if (groups.size > 1 || group != UNGROUPED) {
+                    item(span = { GridItemSpan(maxLineSpan) }, key = "group-$group") {
+                        Text(
+                            text = group,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TlColors.Muted,
+                            modifier = Modifier.padding(top = 6.dp, bottom = 0.dp),
+                        )
+                    }
+                }
+                items(members, key = { it.id }) { tunnel ->
+                    AppTile(
+                        tunnel = tunnel,
+                        connecting = tunnel.id == connectingId,
+                        onClick = { onOpenApp(tunnel) },
+                    )
+                }
             }
             if (snapshot.error != null) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
@@ -96,9 +143,9 @@ fun AppsScreen(
 }
 
 @Composable
-private fun AppTile(tunnel: TunnelInfo, onClick: () -> Unit) {
+private fun AppTile(tunnel: TunnelInfo, connecting: Boolean, onClick: () -> Unit) {
     Card(
-        onClick = onClick,
+        onClick = { if (!connecting) onClick() },
         modifier = Modifier.fillMaxWidth().height(118.dp),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = TlColors.Card),
@@ -107,7 +154,7 @@ private fun AppTile(tunnel: TunnelInfo, onClick: () -> Unit) {
         Box(modifier = Modifier.fillMaxSize().padding(13.dp)) {
             Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
                 Column {
-                    Glyph(name = tunnel.name)
+                    AppIcon(tunnel)
                     Spacer(Modifier.height(8.dp))
                     Text(
                         text = tunnel.name,
@@ -119,17 +166,56 @@ private fun AppTile(tunnel: TunnelInfo, onClick: () -> Unit) {
                     )
                 }
                 Text(
-                    text = "${tunnel.localHost}:${tunnel.localPort}",
+                    text = if (connecting) "连接中…" else "${tunnel.localHost}:${tunnel.localPort}",
                     fontSize = 11.sp,
-                    color = TlColors.Muted,
+                    color = if (connecting) TlColors.Warn else TlColors.Muted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
             Box(modifier = Modifier.align(Alignment.TopEnd)) {
-                StatusDot(state = tunnel.state)
+                StatusDot(state = if (connecting) "connecting" else tunnel.state)
             }
         }
+    }
+}
+
+/** 磁贴图标：有随包带来自定义图标（`data:image/...;base64,...`）就显示图片，否则回退名称首字。 */
+@Composable
+private fun AppIcon(tunnel: TunnelInfo) {
+    val bitmap = remember(tunnel.icon) { decodeDataIcon(tunnel.icon) }
+    if (bitmap != null) {
+        Image(
+            bitmap = bitmap.asImageBitmap(),
+            contentDescription = null,
+            modifier = Modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(11.dp)),
+            contentScale = ContentScale.Crop,
+        )
+    } else {
+        Glyph(name = tunnel.name)
+    }
+}
+
+/** 解 `data:image/...;base64,` 图标；格式不认识或解不出来返回 null，由调用方回退首字。 */
+private fun decodeDataIcon(icon: String): android.graphics.Bitmap? {
+    if (!icon.startsWith("data:image/")) {
+        return null
+    }
+    val comma = icon.indexOf(',')
+    if (comma < 0) {
+        return null
+    }
+    val header = icon.substring(0, comma)
+    if (!header.endsWith(";base64")) {
+        return null
+    }
+    return try {
+        val bytes = Base64.decode(icon.substring(comma + 1), Base64.DEFAULT)
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+    } catch (_: Throwable) {
+        null
     }
 }
 

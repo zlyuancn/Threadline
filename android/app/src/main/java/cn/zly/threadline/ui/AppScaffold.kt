@@ -16,6 +16,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -43,15 +44,33 @@ private enum class Tab(val label: String, val icon: ImageVector) {
 @Composable
 fun AppScaffold(
     snapshot: CoreSnapshot,
+    connectingId: String?,
     onSwitchMode: (EndpointMode) -> Unit,
     onToggleServer: (String) -> Unit,
+    onRemoveServer: (String) -> Unit,
     onToggleTunnel: (TunnelInfo, Boolean) -> Unit,
     onOpenImport: () -> Unit,
     onOpenLogs: () -> Unit,
     onOpenApp: (TunnelInfo) -> Unit,
     onRefresh: () -> Unit,
+    /** 仅 debug 自动化入口使用（`MainActivity` 读 `tl_tab` extra）；release 恒为 null。 */
+    initialTab: String? = null,
 ) {
-    var tabIndex by rememberSaveable { mutableIntStateOf(0) }
+    var tabIndex by rememberSaveable {
+        mutableIntStateOf(
+            when (initialTab) {
+                "tunnels" -> 1
+                "settings" -> 2
+                else -> 0
+            }
+        )
+    }
+    // 提醒横幅点「去设置」：切到设置 tab 并滚到「后台保活」清单。
+    var scrollToKeepAlive by rememberSaveable { mutableStateOf(false) }
+    val openKeepAliveGuide: () -> Unit = {
+        tabIndex = 2
+        scrollToKeepAlive = true
+    }
 
     Scaffold(
         containerColor = TlColors.Bg,
@@ -79,17 +98,21 @@ fun AppScaffold(
             when (Tab.entries.getOrElse(tabIndex) { Tab.Apps }) {
                 Tab.Apps -> AppsScreen(
                     snapshot = snapshot,
+                    connectingId = connectingId,
                     onSwitchMode = onSwitchMode,
                     onOpenImport = onOpenImport,
                     onOpenApp = onOpenApp,
+                    onOpenKeepAlive = openKeepAliveGuide,
                 )
 
                 Tab.Tunnels -> TunnelsScreen(
                     snapshot = snapshot,
                     onSwitchMode = onSwitchMode,
                     onToggleServer = onToggleServer,
+                    onRemoveServer = onRemoveServer,
                     onToggleTunnel = onToggleTunnel,
                     onOpenImport = onOpenImport,
+                    onOpenKeepAlive = openKeepAliveGuide,
                 )
 
                 Tab.Settings -> SettingsScreen(
@@ -98,6 +121,8 @@ fun AppScaffold(
                     onOpenImport = onOpenImport,
                     onOpenLogs = onOpenLogs,
                     onRefresh = onRefresh,
+                    scrollToKeepAlive = scrollToKeepAlive,
+                    onKeepAliveScrolled = { scrollToKeepAlive = false },
                 )
             }
         }

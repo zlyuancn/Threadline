@@ -19,7 +19,8 @@ use tl_protocol::{EndpointKind, RunMode, ServerDto, TunnelState, TunnelView};
 #[cfg(any(target_os = "android", test))]
 use crate::api::KeystoreCipher;
 use crate::api::{
-    BundleAppliedInfo, BundlePreviewInfo, EndpointSwitch, MobileError, ServerInfo, TunnelInfo,
+    AppGroupInfo, BundleAppliedInfo, BundlePreviewInfo, EndpointSwitch, MobileError, ServerInfo,
+    TunnelInfo,
 };
 
 /// 整个进程一个核心实例（安卓是单进程，没有第二个消费者）。
@@ -104,7 +105,13 @@ fn parse_mode(mode: &str) -> Result<EndpointKind, MobileError> {
 }
 
 /// 某条服务器在某个位置上的入口，格式化成 `host:port` 给界面直接显示。
+///
+/// 和核心 `endpoint_for()` 同口径：`endpoints` 为空（旧配置 / 没带入口的包）时两种位置
+/// 都用 `host:port`；配过入口但缺当前这条才算「没有这个位置的入口」，不静默回退。
 fn endpoint_text(server: &ServerDto, kind: EndpointKind) -> Option<String> {
+    if server.endpoints.is_empty() {
+        return Some(format!("{}:{}", server.host, server.port));
+    }
     server
         .endpoints
         .iter()
@@ -151,6 +158,8 @@ fn to_tunnel_info(view: &TunnelView) -> TunnelInfo {
         app_order: definition.app_order,
         open_path: definition.open_path.clone(),
         note: definition.note.clone(),
+        icon: definition.icon.clone(),
+        group: definition.group.clone(),
     }
 }
 
@@ -259,6 +268,27 @@ pub fn list_tunnels() -> Result<Vec<TunnelInfo>, MobileError> {
     Ok(list.items.iter().map(to_tunnel_info).collect())
 }
 
+/// 应用分组清单（顺序与桌面端一致；导入配置包时随包更新）。
+#[uniffi::export]
+pub fn list_app_groups() -> Result<Vec<AppGroupInfo>, MobileError> {
+    let handle = core()?;
+    let list = handle
+        .services
+        .tunnels
+        .app_groups()
+        .map_err(|e| MobileError::Failed {
+            reason: e.to_string(),
+        })?;
+    Ok(list
+        .items
+        .into_iter()
+        .map(|group| AppGroupInfo {
+            name: group.name,
+            order: group.order,
+        })
+        .collect())
+}
+
 /// 启动一条服务。已在跑时幂等（规则在核心的状态机里）。
 #[uniffi::export]
 pub fn start_tunnel(id: String) -> Result<(), MobileError> {
@@ -278,6 +308,57 @@ pub fn stop_tunnel(id: String) -> Result<(), MobileError> {
     handle
         .runtime
         .block_on(handle.services.stop_tunnel(&id))
+        .map_err(|e| MobileError::Failed {
+            reason: e.to_string(),
+        })
+}
+
+/// 会话级开关：启用/停用一台服务器的 SSH 会话（= 桌面「隧道」的启用开关）。
+///
+/// 启用时核心建会话并恢复 `auto_start` 的转发，返回恢复启动的转发条数；
+/// 停用时断开会话、连带停止名下转发。首次连接失败会报错，但意图已落盘、keeper 继续退避重试。
+#[uniffi::export]
+pub fn set_server_enabled(server_id: String, enabled: bool) -> Result<u32, MobileError> {
+    let handle = core()?;
+    handle
+        .runtime
+        .block_on(handle.services.set_server_enabled(&server_id, enabled))
+        .map(|started| started as u32)
+        .map_err(|e| MobileError::Failed {
+            reason: e.to_string(),
+        })
+}
+
+/// 安卓端的进程启动编排：接上状态广播桥，并按用户意图恢复已启用的会话与 `auto_start` 服务。
+///
+/// 异步执行、立刻返回：首次连接可能等上几秒超时，不能卡住界面启动。
+/// 恢复过程中的状态变化会经 `CoreListener::changed()` 推回界面。
+#[uniffi::export]
+pub fn startup_restore() -> Result<(), MobileError> {
+    let handle = core()?;
+    let services = Arc::clone(&handle.services);
+    handle.runtime.spawn(async move {
+        let failures = services.on_mobile_startup().await;
+        for (id, reason) in &failures {
+            tracing::warn!(server = %id, reason = %reason, "启动恢复失败");
+        }
+        tracing::info!(failures = failures.len(), "启动恢复完成");
+    });
+    Ok(())
+}
+
+/// 解除导入：删掉一台从配置包导入的服务器（连同名下服务、会话与只被它引用的本地凭据）。
+///
+/// 规则全在核心 `business::mobile_import::remove_imported`；门面只做调用与错误映射。
+#[uniffi::export]
+pub fn remove_server(server_id: String) -> Result<(), MobileError> {
+    let handle = core()?;
+    handle
+        .runtime
+        .block_on(tl_core::business::mobile_import::remove_imported(
+            &handle.services,
+            &server_id,
+        ))
         .map_err(|e| MobileError::Failed {
             reason: e.to_string(),
         })
@@ -483,6 +564,41 @@ mod tests {
         assert!(err.to_string().contains("Keystore 被锁"), "{err}");
     }
 
+    /// 没有配过入口的旧服务器：两种位置都回退 `host:port`（与核心 `endpoint_for()` 同口径）；
+    /// 配过入口后缺哪条就是哪条没有，不能把另一条的地址冒充进来。
+    #[test]
+    fn endpoint_mapping_matches_core_fallback_rules() {
+        let legacy = ServerDto {
+            id: "srv_legacy".into(),
+            name: "旧配置".into(),
+            kind: tl_protocol::ServerKind::Ssh,
+            host: "192.168.1.10".into(),
+            port: 22,
+            endpoints: Vec::new(),
+            credential_id: String::new(),
+            username: "dev".into(),
+            credential_kind: tl_protocol::CredentialKind::Password,
+            host_key_fingerprint: None,
+            keepalive_secs: 30,
+            enabled: false,
+            session_error: None,
+            needs_credential: false,
+        };
+        let info = to_server_info(&legacy);
+        assert_eq!(info.endpoint_lan.as_deref(), Some("192.168.1.10:22"));
+        assert_eq!(info.endpoint_wan.as_deref(), Some("192.168.1.10:22"));
+
+        let mut only_wan = legacy.clone();
+        only_wan.endpoints = vec![tl_protocol::ServerEndpoint {
+            kind: EndpointKind::Wan,
+            host: "203.0.113.7".into(),
+            port: 30222,
+        }];
+        let info = to_server_info(&only_wan);
+        assert_eq!(info.endpoint_lan, None, "只配了外网入口时内网就是没有");
+        assert_eq!(info.endpoint_wan.as_deref(), Some("203.0.113.7:30222"));
+    }
+
     /// 门面只做映射：这里验证「磁盘上的配置 → Kotlin 拿到的形状」这条链，
     /// 不测任何规则（规则在 `tl-core` 的模型里已有单测）。
     ///
@@ -587,6 +703,15 @@ mod tests {
         assert_eq!(tunnels[0].state, "stopped", "还没启动就是 stopped");
         assert_eq!(tunnels[0].app_order, 3);
 
+        // 会话级开关：门面透传核心的 `set_server_enabled`（导入后 enabled=false 要靠它手动开）。
+        // 不存在的服务器按 Failed 传出去；这里只验「关闭」——不建会话、不碰网络。
+        let missing = set_server_enabled("srv_missing".into(), true).expect_err("不存在的服务器");
+        assert!(matches!(missing, MobileError::Failed { .. }), "{missing}");
+        set_server_enabled("srv_x".into(), false).expect("关闭会话只落意图");
+        let disabled = list_servers().expect("list after disable");
+        let x = disabled.iter().find(|s| s.id == "srv_x").expect("srv_x");
+        assert!(!x.enabled, "会话开关要落到核心的 enabled 标志");
+
         // 切位置：没有连着任何会话，所以只是记下位置。
         let switched = set_endpoint_mode("wan".into()).expect("switch");
         assert_eq!(switched.mode, "wan");
@@ -630,6 +755,7 @@ mod tests {
                     in_app: true,
                     auto_start: false,
                     app_order: None,
+                    icon: String::new(),
                 }],
             }],
             credentials: vec![tl_protocol::bundle::BundleCredential {
@@ -639,6 +765,7 @@ mod tests {
                 secret: "pw".to_string(),
                 passphrase: None,
             }],
+            app_groups: Vec::new(),
         };
         const PASS: &str = "A7K3QM2X9PBD4H6R8T2VW5YZ3C7N4M6Q";
         let bytes = tl_core::foundation::bundle::seal(&document, PASS).expect("seal");
@@ -732,6 +859,44 @@ mod tests {
             "复用地址应说明已失效：{reason}"
         );
         handle.services.share.stop();
+
+        // ── 解除导入（A2）：服务器、名下服务与只被它引用的凭据一起删掉 ──
+        let handle = core().expect("core");
+        let creds_before = handle
+            .services
+            .credentials
+            .list()
+            .expect("credentials")
+            .items
+            .len();
+        remove_server("srv_office".into()).expect("remove imported");
+        let remaining = list_servers().expect("list after remove");
+        assert!(
+            !remaining.iter().any(|s| s.id == "srv_office"),
+            "服务器要删掉"
+        );
+        let tunnels_left = list_tunnels().expect("tunnels after remove");
+        assert!(
+            !tunnels_left.iter().any(|t| t.server_id == "srv_office"),
+            "名下服务要一起删掉"
+        );
+        let creds_after = handle
+            .services
+            .credentials
+            .list()
+            .expect("credentials")
+            .items
+            .len();
+        assert_eq!(
+            creds_after,
+            creds_before - 1,
+            "只被它引用的本地凭据要一起清掉"
+        );
+        let missing = remove_server("srv_missing".into()).expect_err("不存在的服务器");
+        assert!(matches!(missing, MobileError::Failed { .. }), "{missing}");
+
+        // 启动恢复：没有启用的会话时不碰网络，直接返回。
+        startup_restore().expect("startup restore");
 
         let _ = fs::remove_dir_all(&dir);
     }

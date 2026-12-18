@@ -19,7 +19,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{CredentialKind, HeaderRewrite, ServerEndpoint};
+use crate::{AppGroup, CredentialKind, HeaderRewrite, ServerEndpoint};
 
 /// 包体魔数。选 4 字节是为了让「这不是配置包」能在一开始就回答。
 pub const BUNDLE_MAGIC: [u8; 4] = *b"TLMB";
@@ -43,6 +43,9 @@ pub struct BundleDocument {
     /// 凭据载荷。**默认空**：日常同步不带凭据，新增服务器那一次才带。
     #[serde(default)]
     pub credentials: Vec<BundleCredential>,
+    /// 应用分组清单（含空组与顺序）；旧包没有这个字段时为空。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub app_groups: Vec<AppGroup>,
 }
 
 /// 一台服务器及其全部服务（转发）。`id` 是**同步语义的锚点**：
@@ -106,6 +109,9 @@ pub struct BundleForward {
     /// 应用页里的排列序号；`None` = 包没带布局，按包内数组顺序。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_order: Option<i32>,
+    /// 自定义图标（`data:image/...`）；旧包没有这个字段时为空。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub icon: String,
 }
 
 /// 凭据载荷。`secret` / `passphrase` 是**明文**，只存在于加密包体与内存里，

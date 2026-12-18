@@ -16,14 +16,26 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,6 +51,7 @@ import cn.zly.threadline.ui.ModeSwitch
 import cn.zly.threadline.ui.ScreenHeader
 import cn.zly.threadline.ui.StateChip
 import cn.zly.threadline.ui.StatusDot
+import cn.zly.threadline.ui.keepalive.KeepAliveBanner
 import cn.zly.threadline.ui.theme.TlColors
 import uniffi.tl_mobile.ServerInfo
 import uniffi.tl_mobile.TunnelInfo
@@ -46,17 +59,23 @@ import uniffi.tl_mobile.TunnelInfo
 /**
  * 隧道页：按服务器（SSH 会话）分组，每条会话一张卡，卡上是它的服务。
  *
- * 卡头那把开关是「这组服务」的总开关：组内全在跑就全停，否则全起。
- * 真正的会话级开关要等 A2 的 keeper，这里的映射每一步都真的调到核心（见 `CoreRepository`）。
+ * 卡头那把开关是**会话级开关**（`server.enabled`）：打开时核心建会话并拉起组内服务，
+ * 关闭时停服务并断开会话；组内每条服务也各有自己的启停开关。所有动作都真调到核心
+ * （见 `CoreRepository`）。
  */
 @Composable
 fun TunnelsScreen(
     snapshot: CoreSnapshot,
     onSwitchMode: (EndpointMode) -> Unit,
     onToggleServer: (String) -> Unit,
+    onRemoveServer: (String) -> Unit,
     onToggleTunnel: (TunnelInfo, Boolean) -> Unit,
     onOpenImport: () -> Unit,
+    onOpenKeepAlive: () -> Unit,
 ) {
+    // 只存 id：旋转屏幕后弹窗还在，删除时按 id 重新定位服务器。
+    var pendingRemovalId by rememberSaveable { mutableStateOf<String?>(null) }
+
     Column(modifier = Modifier.fillMaxSize()) {
         ScreenHeader(
             title = "隧道",
@@ -90,11 +109,37 @@ fun TunnelsScreen(
             return@Column
         }
 
+        val failing = snapshot.tunnels.filter {
+            it.state == "error" || it.state == "backoff" || it.state == "needs_trust"
+        }
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            item {
+                KeepAliveBanner(onOpenGuide = onOpenKeepAlive)
+            }
+            if (failing.size >= 3) {
+                item {
+                    val reason = failing.firstNotNullOfOrNull { it.lastError } ?: "未知原因"
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(TlColors.Warn.copy(alpha = 0.10f))
+                            .padding(12.dp),
+                    ) {
+                        Text(
+                            text = "有 ${failing.size} 条服务连续连接失败，可能是系统后台限制或网络不可达。" +
+                                "最近原因：$reason",
+                            fontSize = 12.5.sp,
+                            lineHeight = 18.sp,
+                            color = TlColors.Warn,
+                        )
+                    }
+                }
+            }
             items(snapshot.servers, key = { it.id }) { server ->
                 val group = snapshot.tunnels.filter { it.serverId == server.id }
                 ServerCard(
@@ -102,6 +147,7 @@ fun TunnelsScreen(
                     tunnels = group,
                     mode = snapshot.endpointMode,
                     onToggleServer = { onToggleServer(server.id) },
+                    onRequestRemove = { pendingRemovalId = server.id },
                     onToggleTunnel = onToggleTunnel,
                 )
             }
@@ -125,6 +171,40 @@ fun TunnelsScreen(
             }
         }
     }
+
+    val pendingRemoval = pendingRemovalId?.let { id -> snapshot.servers.firstOrNull { it.id == id } }
+    if (pendingRemoval != null) {
+        val count = snapshot.tunnels.count { it.serverId == pendingRemoval.id }
+        AlertDialog(
+            onDismissRequest = { pendingRemovalId = null },
+            containerColor = Color.White,
+            title = { Text("解除导入「${pendingRemoval.name}」？") },
+            text = {
+                Text(
+                    buildString {
+                        append("会删除这台服务器")
+                        if (count > 0) append("、名下 $count 条服务")
+                        append("，以及只被它引用的本地登录材料。手机上不可恢复，电脑端不受影响。")
+                    },
+                    fontSize = 13.sp,
+                    lineHeight = 20.sp,
+                    color = TlColors.Muted,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val id = pendingRemoval.id
+                    pendingRemovalId = null
+                    onRemoveServer(id)
+                }) {
+                    Text("解除导入", color = TlColors.Err)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRemovalId = null }) { Text("取消") }
+            },
+        )
+    }
 }
 
 @Composable
@@ -133,6 +213,7 @@ private fun ServerCard(
     tunnels: List<TunnelInfo>,
     mode: EndpointMode,
     onToggleServer: () -> Unit,
+    onRequestRemove: () -> Unit,
     onToggleTunnel: (TunnelInfo, Boolean) -> Unit,
 ) {
     val allRunning = tunnels.isNotEmpty() && tunnels.all { it.state == "running" }
@@ -162,7 +243,14 @@ private fun ServerCard(
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
-                    StatusDot(state = if (allRunning) "running" else "stopped", size = 8.dp)
+                    StatusDot(
+                        state = when {
+                            allRunning -> "running"
+                            server.enabled -> "connecting"
+                            else -> "stopped"
+                        },
+                        size = 8.dp,
+                    )
                 }
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -199,8 +287,33 @@ private fun ServerCard(
                     }
                 }
                 Spacer(Modifier.width(8.dp))
+                Box {
+                    var menuOpen by remember { mutableStateOf(false) }
+                    IconButton(
+                        onClick = { menuOpen = true },
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.MoreVert,
+                            contentDescription = "更多操作",
+                            tint = TlColors.Muted,
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = menuOpen,
+                        onDismissRequest = { menuOpen = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("解除导入", color = TlColors.Err) },
+                            onClick = {
+                                menuOpen = false
+                                onRequestRemove()
+                            },
+                        )
+                    }
+                }
                 Switch(
-                    checked = allRunning,
+                    checked = server.enabled,
                     onCheckedChange = { onToggleServer() },
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = Color.White,

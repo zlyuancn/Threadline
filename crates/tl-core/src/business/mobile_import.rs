@@ -147,6 +147,17 @@ fn needs_reconnect(services: &Services, server_id: &str) -> Result<bool> {
 /// - 凭据**只在包带的时候**替换，不带 = 沿用手机上已有的（日常同步不搬密码）；
 /// - 覆盖前先把在跑的转发停掉：不停就删，监听端口还占着，重建必然撞端口。
 pub async fn apply(services: &Arc<Services>, doc: BundleDocument) -> Result<BundleApplyResult> {
+    apply_with(services, doc, cfg!(target_os = "android")).await
+}
+
+/// 导入落地的共用实现；`mobile` 决定是否按手机端规则落入口：
+/// `in_app` 服务从回环池分配独立 `127.0.0.x`（cookie 按 host 隔离），非 `in_app` 仍 `127.0.0.1`，
+/// 同时丢掉域名（安卓不做域名访问，留着会让实际监听地址与界面入口不一致）。
+pub(crate) async fn apply_with(
+    services: &Arc<Services>,
+    doc: BundleDocument,
+    mobile: bool,
+) -> Result<BundleApplyResult> {
     let local_before = services.servers.list()?.items;
     let bundle_ids: HashSet<&str> = doc.servers.iter().map(|s| s.id.as_str()).collect();
 
@@ -233,7 +244,7 @@ pub async fn apply(services: &Arc<Services>, doc: BundleDocument) -> Result<Bund
         }
 
         for forward in &server.forwards {
-            ordered.push(create_forward(services, &stored.id, forward)?);
+            ordered.push(create_forward(services, &stored.id, forward, mobile)?);
         }
 
         let should_resume = existing.as_ref().map(|s| s.enabled).unwrap_or(false);
@@ -244,6 +255,35 @@ pub async fn apply(services: &Arc<Services>, doc: BundleDocument) -> Result<Bund
 
     if !ordered.is_empty() {
         services.tunnels.reorder_app(ordered)?;
+    }
+    // 分组顺序随包走：先按包里的清单排，再补上本地仍被引用的组（不属于本次导入的服务器）。
+    if !doc.app_groups.is_empty() {
+        let referenced: HashSet<String> = services
+            .tunnels
+            .list()?
+            .items
+            .into_iter()
+            .map(|view| view.definition.group)
+            .filter(|group| !group.is_empty())
+            .collect();
+        let mut names: Vec<String> = Vec::new();
+        for group in &doc.app_groups {
+            let name = group.name.trim();
+            if !name.is_empty() && !names.iter().any(|n| n == name) {
+                names.push(name.to_string());
+            }
+        }
+        for existing in services.tunnels.app_groups()?.items {
+            if !names.contains(&existing.name) && referenced.contains(&existing.name) {
+                names.push(existing.name);
+            }
+        }
+        services.tunnels.set_app_groups(
+            names
+                .into_iter()
+                .map(|name| tl_protocol::AppGroup { name, order: 0 })
+                .collect(),
+        )?;
     }
     services.notify_changed();
 
@@ -263,6 +303,48 @@ pub async fn apply(services: &Arc<Services>, doc: BundleDocument) -> Result<Bund
         "配置包已应用"
     );
     Ok(result)
+}
+
+/// 解除导入：删掉一台从配置包导入的服务器。
+///
+/// 连带收干净三样东西：它名下的全部服务（停监听 → 删配置）、运行时（停守护 → 断开会话）、
+/// 只被它引用的本地凭据。凭据仍被别的服务器引用时保留——删别的条目不该顺走它还在用的登录材料。
+pub async fn remove_imported(services: &Services, server_id: &str) -> Result<()> {
+    let server = services
+        .servers
+        .list()?
+        .items
+        .into_iter()
+        .find(|s| s.id == server_id)
+        .ok_or_else(|| anyhow::anyhow!("服务器不存在：{server_id}"))?;
+
+    services.remove_forwards_of_server(server_id).await?;
+    // 先收运行时再删配置：否则 SSH 会话会留在内存里，界面继续显示「已连接」。
+    // 尽力而为：断会话失败也不该让用户删不掉配置。
+    let _ = services.forget_server(server_id).await;
+    services.servers.remove(server_id)?;
+
+    if !server.credential_id.trim().is_empty() {
+        let users: Vec<String> = services
+            .servers
+            .list()?
+            .items
+            .iter()
+            .filter(|s| s.credential_id == server.credential_id)
+            .map(|s| s.id.clone())
+            .collect();
+        if services
+            .credentials
+            .can_remove(&server.credential_id, &users)?
+            == RemoveDecision::Allowed
+        {
+            let _ = services.credentials.remove(&server.credential_id);
+        }
+    }
+
+    services.notify_changed();
+    tracing::info!(server = %server_id, "已解除导入的服务器");
+    Ok(())
 }
 
 /// 包内凭据：`credential_id` 指哪条就是哪条；指不到 = 本次不带凭据。
@@ -294,11 +376,34 @@ fn drop_old_credential(services: &Services, old_id: &str, new_id: &str) -> Resul
 }
 
 /// 建一条转发。名字被占（同一台手机上导过另一份配置）时加后缀，不让整包导入失败。
-fn create_forward(services: &Services, server_id: &str, forward: &BundleForward) -> Result<String> {
+fn create_forward(
+    services: &Services,
+    server_id: &str,
+    forward: &BundleForward,
+    mobile: bool,
+) -> Result<String> {
+    // 手机端入口规则：in_app 从回环池拿独立地址；非 in_app 优先 127.0.0.1，但桌面端
+    // 多条转发可以靠域名入口共用 127.0.0.1:443，丢掉域名后端口会撞——撞了就从回环池
+    // 另取一个地址，别让整包导入失败。域名一律丢掉。
+    let (local_host, domain) = if mobile {
+        let loopback_taken = !forward.in_app
+            && services
+                .tunnels
+                .config_conflict("127.0.0.1", forward.local_port, "", None)?
+                .is_some();
+        let host = if forward.in_app || loopback_taken {
+            services.tunnels.allocate_loopback_host()?
+        } else {
+            "127.0.0.1".to_string()
+        };
+        (host, String::new())
+    } else {
+        (forward.local_host.clone(), forward.domain.clone())
+    };
     let status = services.tunnels.create(CreateTunnelRequest {
         name: available_forward_name(services, &forward.name)?,
         server_id: server_id.to_string(),
-        local_host: forward.local_host.clone(),
+        local_host,
         local_port: forward.local_port,
         remote_host: forward.remote_host.clone(),
         remote_port: forward.remote_port,
@@ -306,12 +411,12 @@ fn create_forward(services: &Services, server_id: &str, forward: &BundleForward)
         note: forward.note.clone(),
         open_path: forward.open_path.clone(),
         scheme: forward.scheme.clone(),
-        domain: forward.domain.clone(),
+        domain,
         remote_scheme: forward.remote_scheme.clone(),
         rewrite_http_headers: forward.rewrite_http_headers,
         header_rewrite: Some(forward.header_rewrite.clone()),
-        // 手机磁贴用首字：包不带图标，字段保持空（首版压包体）。
-        icon: String::new(),
+        // 自定义图标随包带过来；没有时为空，手机磁贴回退名称首字。
+        icon: forward.icon.clone(),
         group: forward.group.clone(),
         in_app: forward.in_app,
     })?;
@@ -435,6 +540,7 @@ mod tests {
                         in_app: true,
                         auto_start: false,
                         app_order: None,
+                        icon: String::new(),
                     })
                     .collect(),
             }],
@@ -449,6 +555,7 @@ mod tests {
                     }]
                 })
                 .unwrap_or_default(),
+            app_groups: Vec::new(),
         }
     }
 
@@ -627,5 +734,211 @@ mod tests {
             server_of(&f, "srv_home").enabled,
             "覆盖不该关掉用户的启用意图"
         );
+    }
+
+    /// 解除导入：服务器、名下服务、只被它引用的本地凭据一起收干净，别的服务器不动。
+    #[tokio::test]
+    async fn remove_imported_drops_server_forwards_and_unshared_credential() {
+        let f = fixture("remove");
+        apply(
+            &f.services,
+            bundle(
+                "家里",
+                "srv_home",
+                &[("面板", 8123), ("宝塔", 8888)],
+                Some("pw"),
+            ),
+        )
+        .await
+        .expect("import home");
+        apply(
+            &f.services,
+            bundle("公司", "srv_office", &[("监控", 9300)], Some("pw2")),
+        )
+        .await
+        .expect("import office");
+        let home_credential = server_of(&f, "srv_home").credential_id;
+        assert!(!home_credential.is_empty());
+
+        remove_imported(&f.services, "srv_home")
+            .await
+            .expect("remove home");
+
+        assert!(
+            !f.services
+                .servers
+                .list()
+                .expect("list")
+                .items
+                .iter()
+                .any(|s| s.id == "srv_home"),
+            "服务器本身要删掉"
+        );
+        assert!(forwards_of(&f, "srv_home").is_empty(), "名下服务要一起删掉");
+        assert!(
+            !f.services
+                .credentials
+                .list()
+                .expect("credentials")
+                .items
+                .iter()
+                .any(|c| c.id == home_credential),
+            "只被它引用的本地凭据要清掉"
+        );
+
+        // 别的服务器、它的服务与凭据原样保留。
+        assert_eq!(forwards_of(&f, "srv_office").len(), 1);
+        assert!(!server_of(&f, "srv_office").credential_id.is_empty());
+    }
+
+    /// 凭据仍被另一台服务器引用时保留：删一台不该顺走另一台还在用的登录材料。
+    #[tokio::test]
+    async fn remove_imported_keeps_a_credential_still_in_use() {
+        let f = fixture("remove-shared");
+        apply(&f.services, bundle("家里", "srv_home", &[], Some("pw")))
+            .await
+            .expect("import home");
+        let shared = server_of(&f, "srv_home").credential_id;
+        let other = ServerDto {
+            id: "srv_shared".to_string(),
+            name: "共用".to_string(),
+            kind: ServerKind::Ssh,
+            host: "192.168.1.11".to_string(),
+            port: 22,
+            endpoints: Vec::new(),
+            credential_id: shared.clone(),
+            username: "root".to_string(),
+            credential_kind: CredentialKind::Password,
+            host_key_fingerprint: None,
+            keepalive_secs: 30,
+            enabled: false,
+            session_error: None,
+            needs_credential: false,
+        };
+        f.services
+            .servers
+            .upsert_imported(other)
+            .expect("add shared server");
+
+        remove_imported(&f.services, "srv_home")
+            .await
+            .expect("remove home");
+        assert!(
+            f.services
+                .credentials
+                .list()
+                .expect("credentials")
+                .items
+                .iter()
+                .any(|c| c.id == shared),
+            "仍被 srv_shared 引用的凭据不能删"
+        );
+    }
+
+    /// 不存在的服务器按失败报出，不留半套配置。
+    #[tokio::test]
+    async fn remove_imported_reports_unknown_server() {
+        let f = fixture("remove-missing");
+        let err = remove_imported(&f.services, "srv_missing")
+            .await
+            .expect_err("不存在的服务器");
+        assert!(err.to_string().contains("服务器不存在"), "{err}");
+    }
+
+    /// 手机端导入：`in_app` 服务各拿一个独立回环地址（cookie 按 host 隔离），
+    /// 非 `in_app` 仍监听 `127.0.0.1`，域名入口被丢掉；删掉后地址可回收。
+    #[tokio::test]
+    async fn mobile_import_assigns_a_loopback_alias_per_in_app_forward() {
+        let f = fixture("mobile-alias");
+        let mut doc = bundle(
+            "家里",
+            "srv_home",
+            &[("面板", 8123), ("监控", 9300), ("调试", 2222)],
+            Some("pw"),
+        );
+        doc.servers[0].forwards[0].domain = "home.example.com".to_string();
+        doc.servers[0].forwards[0].in_app = true;
+        doc.servers[0].forwards[1].in_app = true;
+        doc.servers[0].forwards[2].in_app = false;
+
+        apply_with(&f.services, doc.clone(), true)
+            .await
+            .expect("mobile import");
+        let forwards = forwards_of(&f, "srv_home");
+        let by_name = |name: &str| {
+            forwards
+                .iter()
+                .find(|t| t.name == name)
+                .unwrap_or_else(|| panic!("转发 {name} 不在列表里"))
+        };
+        assert_eq!(by_name("面板").local_host, "127.0.0.2");
+        assert_eq!(by_name("监控").local_host, "127.0.0.3");
+        assert_eq!(
+            by_name("调试").local_host,
+            "127.0.0.1",
+            "非 in_app 仍监听 127.0.0.1"
+        );
+        for tunnel in &forwards {
+            assert!(tunnel.domain.is_empty(), "手机端忽略域名入口");
+            assert!(tunnel.domain_host.is_empty());
+        }
+
+        // 删掉服务器后地址回收：重新导入仍从 127.0.0.2 开始。
+        remove_imported(&f.services, "srv_home")
+            .await
+            .expect("remove");
+        apply_with(&f.services, doc, true).await.expect("reimport");
+        let again = forwards_of(&f, "srv_home");
+        assert_eq!(
+            again
+                .iter()
+                .find(|t| t.name == "面板")
+                .expect("面板")
+                .local_host,
+            "127.0.0.2"
+        );
+    }
+
+    /// 桌面端靠域名入口让多条转发共用 `127.0.0.1:443`；手机端丢域名后不能撞端口。
+    #[tokio::test]
+    async fn mobile_import_avoids_loopback_port_conflict_between_non_app_forwards() {
+        let f = fixture("mobile-port-conflict");
+        let mut doc = bundle(
+            "家里",
+            "srv_home",
+            &[("页面", 443), ("调试A", 443), ("调试B", 443)],
+            Some("pw"),
+        );
+        doc.servers[0].forwards[0].in_app = true;
+        doc.servers[0].forwards[0].domain = "a.example.com".to_string();
+        doc.servers[0].forwards[1].in_app = false;
+        doc.servers[0].forwards[1].domain = "b.example.com".to_string();
+        doc.servers[0].forwards[2].in_app = false;
+        doc.servers[0].forwards[2].domain = "c.example.com".to_string();
+
+        apply_with(&f.services, doc, true)
+            .await
+            .expect("同端口非 in_app 转发应各得一个回环地址，不该报占用");
+        let forwards = forwards_of(&f, "srv_home");
+        let host_of = |name: &str| {
+            forwards
+                .iter()
+                .find(|t| t.name == name)
+                .unwrap_or_else(|| panic!("转发 {name} 不在列表里"))
+                .local_host
+                .clone()
+        };
+        assert_eq!(host_of("页面"), "127.0.0.2");
+        assert_eq!(
+            host_of("调试A"),
+            "127.0.0.1",
+            "第一条非 in_app 仍用 127.0.0.1"
+        );
+        assert_eq!(host_of("调试B"), "127.0.0.3", "撞端口的那条另取回环地址");
+        let hosts: HashSet<String> = forwards
+            .iter()
+            .map(|t| format!("{}:{}", t.local_host, t.local_port))
+            .collect();
+        assert_eq!(hosts.len(), forwards.len(), "入口地址不能重复");
     }
 }

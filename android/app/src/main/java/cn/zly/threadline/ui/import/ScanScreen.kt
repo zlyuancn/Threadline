@@ -1,8 +1,13 @@
 package cn.zly.threadline.ui.import
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
@@ -39,7 +44,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import cn.zly.threadline.ui.Hint
 import cn.zly.threadline.ui.ScreenHeader
@@ -67,18 +75,48 @@ internal fun ScanScreen(
     onOutcome: (ScanOutcome) -> Unit,
 ) {
     val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
     var granted by remember { mutableStateOf(hasCameraPermission(context)) }
     var asked by remember { mutableStateOf(false) }
+    var denied by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
     // 一次只认一个结果：扫到有效码后就不再往回调塞东西（相机随后被本页卸载）。
     var handled by remember { mutableStateOf(false) }
 
+    val noPermissionText = "没有相机权限就扫不了码。可以在系统设置里给 Threadline 打开相机权限，" +
+        "也可以先用手边的 .tlmobile 文件导入。"
+    val blockedText = "相机权限已被拒绝：点下面的按钮会跳到系统设置，给 Threadline 打开「相机」权限后回来就能扫；" +
+        "也可以先用手边的 .tlmobile 文件导入。"
+    // 系统不再弹授权框（拒绝且不再询问 / 权限被标成 USER_FIXED）时，只能去系统设置里开。
+    val blocked = denied && activity != null &&
+        !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.CAMERA)
+
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         granted = ok
-        if (!ok) {
-            problem = "没有相机权限就扫不了码。可以在系统设置里给 Threadline 打开相机权限，" +
-                "也可以先用手边的 .tlmobile 文件导入。"
+        if (ok) {
+            denied = false
+            problem = null
+        } else {
+            denied = true
+            problem = noPermissionText
         }
+    }
+
+    // 从系统设置授权回来时重新检查，授权了就直接进相机。
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val ok = hasCameraPermission(context)
+                if (ok) {
+                    granted = true
+                    denied = false
+                    problem = null
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     LaunchedEffect(Unit) {
@@ -127,14 +165,24 @@ internal fun ScanScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
-                        text = problem ?: "正在申请相机权限…",
+                        text = if (blocked) blockedText else problem ?: "正在申请相机权限…",
                         fontSize = 13.sp,
                         lineHeight = 19.sp,
                         color = Color.White,
                     )
                     Spacer(Modifier.height(12.dp))
-                    OutlinedButton(onClick = { permission.launch(Manifest.permission.CAMERA) }) {
-                        Text("授予相机权限")
+                    OutlinedButton(onClick = {
+                        if (blocked) {
+                            val intent = Intent(
+                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.fromParts("package", context.packageName, null),
+                            )
+                            runCatching { context.startActivity(intent) }
+                        } else {
+                            permission.launch(Manifest.permission.CAMERA)
+                        }
+                    }) {
+                        Text(if (blocked) "去系统设置授权" else "授予相机权限")
                     }
                 }
             }
@@ -238,3 +286,9 @@ private fun readBarcode(proxy: ImageProxy, scanner: BarcodeScanner, onText: (Str
 private fun hasCameraPermission(context: Context): Boolean =
     ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
         PackageManager.PERMISSION_GRANTED
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}

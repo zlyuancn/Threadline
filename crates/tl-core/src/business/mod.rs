@@ -394,9 +394,29 @@ impl Services {
     /// 进程启动后的编排：补齐运行档位带来的降级标记，再拉起 `auto_start` 的隧道。
     pub async fn on_startup(self: &Arc<Self>) -> Vec<(String, String)> {
         self.runtime.sync_run_mode_degradations();
+        self.bridge_tunnel_changes();
 
-        // 隧道模型自己的广播转发到 Services 级：`/events` 只订阅一个流，
-        // 否则前端要开两条 SSE 才能同时感知隧道与 hosts 的变化。
+        // 启动自检：上次异常退出可能留下已删除域名的旧条目。
+        // 能写就静默修，不能写只标记，不在这里弹 UAC。
+        self.hosts.startup_check();
+        self.notify_changed();
+
+        self.runner.startup_autostart().await
+    }
+
+    /// 安卓端的进程启动编排：接上状态广播桥 + 按用户意图恢复会话与 `auto_start` 服务。
+    ///
+    /// 与 [`Self::on_startup`] 的差别只有一点：手机上没有域名访问，不碰桌面专属的 hosts 自检。
+    pub async fn on_mobile_startup(self: &Arc<Self>) -> Vec<(String, String)> {
+        self.runtime.sync_run_mode_degradations();
+        self.bridge_tunnel_changes();
+        self.notify_changed();
+        self.runner.startup_autostart().await
+    }
+
+    /// 隧道模型自己的广播转发到 `Services` 级：`subscribe` 只订阅一个流，
+    /// 否则界面要同时听隧道与 `Services` 两条广播才能感知状态变化。
+    fn bridge_tunnel_changes(&self) {
         let mut tunnel_changes = self.tunnels.subscribe();
         let changes = self.changes.clone();
         tokio::spawn(async move {
@@ -408,13 +428,6 @@ impl Services {
                 let _ = changes.send(());
             }
         });
-
-        // 启动自检：上次异常退出可能留下已删除域名的旧条目。
-        // 能写就静默修，不能写只标记，不在这里弹 UAC。
-        self.hosts.startup_check();
-        self.notify_changed();
-
-        self.runner.startup_autostart().await
     }
 
     /// 按当前配置重写 hosts 托管区块（接口层「写入」按钮）。

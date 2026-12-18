@@ -16,6 +16,8 @@
 //                （调用、关联函数、turbofish、取函数引用、方法调用）
 //   R6 环与终止  模型调用图成环时，环上至少一个模型必须**在代码中**（剥离注释后）调用
 //                foundation::{retry,limiter,timeout}::，或声明 `pub const TERMINATION: &str = "phase";`
+//   R7 门面零规则 crates/tl-mobile/src 不得访问 internal、不得用 if/match/matches! 判状态、
+//                不得用 bail! 藏业务规则（规则一律留在 tl-core）
 //
 // 机检是必要条件而非充分：拦得住结构违规，拦不住语义越权。
 
@@ -160,6 +162,28 @@ export function checkShellDispatch(relPath, rawSource) {
     violations.push(
       `${relPath}: 壳层禁止任何 spawn*/make*/activate*/apply* 形态（调用/关联函数/turbofish/取引用），应经业务层统一入口`,
     );
+  }
+  return violations;
+}
+
+/** R7：手机门面不得藏业务规则（tl-mobile 只做类型映射与运行时持有）。 */
+export function checkMobileFacade(relPath, rawSource) {
+  const violations = [];
+  const source = stripComments(rawSource);
+  if (/::internal\b/.test(source)) {
+    violations.push(`${relPath}: 门面禁止访问 ::internal 内部实现（只走模型/业务公开接口）`);
+  }
+  if (
+    /\bif\b[^\n]*(?:\.state|\.enabled)\s*(?:==|!=)/.test(source) ||
+    /\bmatches!\s*\([^)]*(?:\.state|\.enabled)\b/.test(source)
+  ) {
+    violations.push(`${relPath}: 门面禁止用 if/matches! 判状态（规则归 tl-core 模型）`);
+  }
+  if (/\bmatch\s+[^\n{]*\.state\b/.test(source)) {
+    violations.push(`${relPath}: 门面禁止 match 状态（规则归 tl-core 模型）`);
+  }
+  if (/\bbail!\s*\(/.test(source)) {
+    violations.push(`${relPath}: 门面禁止用 bail! 藏业务规则（规则归 tl-core 模型）`);
   }
   return violations;
 }
@@ -318,6 +342,10 @@ export function run() {
     violations.push(...checkCoreHasNoUi('Cargo.toml [workspace.dependencies]', wsDep));
   }
 
+  for (const [rel, source] of collect(join(ROOT, 'crates', 'tl-mobile', 'src'), '.rs')) {
+    violations.push(...checkMobileFacade(`crates/tl-mobile/src/${rel}`, source));
+  }
+
   for (const ext of ['.vue', '.ts']) {
     for (const [rel, source] of collect(join(ROOT, 'src'), ext)) {
       violations.push(...checkViewHttp(`src/${rel}`, source));
@@ -330,7 +358,7 @@ export function run() {
     process.exit(1);
   }
   console.log(
-    'msocheck 通过：分层与依赖方向 / 模型隔离 / 前端收口 / 核心无头 / 壳不施放 / 环与终止保障',
+    'msocheck 通过：分层与依赖方向 / 模型隔离 / 前端收口 / 核心无头 / 壳不施放 / 环与终止保障 / 门面零规则',
   );
 }
 
@@ -425,6 +453,14 @@ function selftest() {
       'R6 无环不报错',
       () => checkCycles(new Map([['models/a/x.rs', 'use crate::models::b::Foo;']])).length === 0,
     ],
+    // R7
+    ['R7 门面 internal 被抓', () => checkMobileFacade('core.rs', 'use tl_core::models::tunnel::internal::X;').length === 1],
+    ['R7 门面 if 判状态被抓', () => checkMobileFacade('core.rs', 'if server.state == "running" { go() }').length === 1],
+    ['R7 门面 matches! 判状态被抓', () => checkMobileFacade('core.rs', 'matches!(t.state, "running")').length === 1],
+    ['R7 门面 match 状态被抓', () => checkMobileFacade('core.rs', 'match view.state { _ => {} }').length === 1],
+    ['R7 门面 bail! 被抓', () => checkMobileFacade('core.rs', 'bail!("not allowed")').length === 1],
+    ['R7 门面纯映射放行', () => checkMobileFacade('core.rs', 'let info = ServerInfo { id: server.id.clone(), enabled: server.enabled };').length === 0],
+    ['R7 注释里的违规不算', () => checkMobileFacade('core.rs', '// if server.state == "running" {}').length === 0],
   ];
   let failed = 0;
   for (const [name, fn] of cases) {

@@ -90,6 +90,38 @@ try {
     Step 'msocheck --selftest' { & node tools/msocheck/msocheck.mjs --selftest }
     Step 'msocheck (architecture)' { & node tools/msocheck/msocheck.mjs }
 
+    # Android: cross-compile the facade (needs NDK + cargo-ndk) and run the Kotlin JVM unit tests.
+    # Keep this section ASCII-only like the rest of this file.
+    Step 'android debug-only isolation' {
+        $mainDir = Join-Path $root 'android\app\src\main'
+        $banned = @('TlAccessibilityService', 'ControlServer', 'SpikeActivity', 'WebSpikeActivity', 'DebugAutomationReceiver')
+        foreach ($name in $banned) {
+            $hits = @(Get-ChildItem $mainDir -Recurse -File | Where-Object { $_.Name -like "*$name*" })
+            if ($hits.Count -gt 0) {
+                throw "debug-only file under src/main: $($hits.FullName -join ', ')"
+            }
+        }
+        $manifest = Join-Path $mainDir 'AndroidManifest.xml'
+        $text = Get-Content $manifest -Raw
+        foreach ($name in $banned) {
+            if ($text -match [regex]::Escape($name)) {
+                throw "debug-only component in main manifest: $name"
+            }
+        }
+    }
+    Step 'cargo ndk (arm64)' {
+        Push-Location $root
+        try {
+            & $cargo ndk -t arm64-v8a -o 'tmp\data\jniLibs' build -p tl-mobile --release --lib
+        } finally { Pop-Location }
+    }
+    Step 'gradle unit tests' {
+        Push-Location (Join-Path $root 'android')
+        try {
+            cmd /c 'gradlew.bat :app:testDebugUnitTest'
+        } finally { Pop-Location }
+    }
+
     Write-Host ''
     Write-Host 'Local gate GREEN.' -ForegroundColor Green
 }

@@ -265,7 +265,7 @@ fn allocate_domain_host(items: &[TunnelDto], exclude: Option<&str>) -> Result<St
             return Ok(candidate);
         }
     }
-    Err(anyhow!("域名入口地址池已满（127.0.0.2–127.0.0.254）"))
+    Err(anyhow!("回环地址池已满（127.0.0.2–127.0.0.254）"))
 }
 
 /// 单条隧道的运行态（内存；不落盘）。
@@ -395,6 +395,15 @@ impl TunnelStore {
             })
             .collect();
         Ok(TunnelList { items })
+    }
+
+    /// 给一条新转发分配独立回环地址（手机端 `in_app` 服务入口用）。
+    ///
+    /// 与域名入口共用同一个池子（`127.0.0.2–254`，跨 `domain_host` 与 `local_host` 查重）；
+    /// 池空明确报错，**不回落 `.1`**——回落会让两个面板共享 cookie（登录态互相顶掉）。
+    pub fn allocate_loopback_host(&self) -> Result<String> {
+        let file = self.load()?;
+        allocate_domain_host(&file.items, None)
     }
 
     pub fn create(&self, req: CreateTunnelRequest) -> Result<TunnelStatus> {

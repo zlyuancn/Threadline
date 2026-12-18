@@ -121,6 +121,7 @@ pub fn document(
                 auto_start: forward.auto_start,
                 // 0 = 没排过：留空让导入端按数组顺序排，不要凭空造一个序号。
                 app_order: (forward.app_order != 0).then_some(forward.app_order),
+                icon: forward.icon.clone(),
             })
             .collect();
         stats.forwards += server_forwards.len();
@@ -148,6 +149,7 @@ pub fn document(
         app_version: env!("CARGO_PKG_VERSION").to_string(),
         servers: out_servers,
         credentials,
+        app_groups: services.tunnels.app_groups()?.items,
     };
     tracing::info!(
         servers = stats.servers,
