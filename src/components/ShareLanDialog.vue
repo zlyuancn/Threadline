@@ -6,7 +6,8 @@
 //
 // - **关窗即停**：`watch(open)` 关的时候发 DELETE，端口释放；
 // - **一次性**：地址被取走后核心返回 404 且相位切口令态，界面跟着换；
-// - **五分钟无操作自动关**：每次点击、每次状态变化都重置计时器。
+// - **五分钟无操作自动关**：用户操作或状态真正变化（相位/地址/口令变化）才重置计时器，
+//   每秒轮询回来的同一状态不重置；口令态同样计时。窗口里显示倒计时与进度条。
 
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
@@ -29,9 +30,26 @@ const error = ref('');
 
 let pollTimer: number | null = null;
 let idleTimer: number | null = null;
+let tickTimer: number | null = null;
+
+/** 自动关闭的截止时间戳（毫秒）；未分享时为 0。 */
+const idleDeadline = ref(0);
+const nowTick = ref(Date.now());
 
 const active = computed(() => Boolean(status.value?.active));
 const phase = computed(() => status.value?.phase ?? 'idle');
+const remainingMs = computed(() => Math.max(0, idleDeadline.value - nowTick.value));
+const remainingText = computed(() => {
+  const total = Math.ceil(remainingMs.value / 1000);
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  return `${minutes}:${String(seconds).padStart(2, '0')}`;
+});
+const remainingPct = computed(() =>
+  idleDeadline.value === 0
+    ? 0
+    : Math.min(100, Math.max(0, (remainingMs.value / IDLE_MS) * 100)),
+);
 const grouped = computed(() =>
   status.value?.passphrase ? formatPassphrase(status.value.passphrase) : '',
 );
@@ -58,11 +76,32 @@ function clearIdle(): void {
   }
 }
 
-/** 每次交互都续上五分钟：对方取完包再找口令的时间，不该把窗口提前关掉。 */
+function clearTick(): void {
+  if (tickTimer !== null) {
+    window.clearInterval(tickTimer);
+    tickTimer = null;
+  }
+}
+
+function startTick(): void {
+  if (tickTimer !== null) {
+    return;
+  }
+  nowTick.value = Date.now();
+  tickTimer = window.setInterval(() => {
+    nowTick.value = Date.now();
+  }, 500);
+}
+
+/** 用户操作或状态真正变化时续上五分钟；轮询返回同一状态不调用它。 */
 function touch(): void {
   if (!open.value || !active.value) {
     return;
   }
+  const deadline = Date.now() + IDLE_MS;
+  idleDeadline.value = deadline;
+  nowTick.value = Date.now();
+  startTick();
   clearIdle();
   idleTimer = window.setTimeout(() => {
     ElMessage.info('分享窗口五分钟没有操作，已自动关闭');
@@ -71,19 +110,35 @@ function touch(): void {
 }
 
 function apply(next: ShareStatus): void {
+  const prev = status.value;
+  const changed =
+    !prev ||
+    prev.active !== next.active ||
+    prev.phase !== next.phase ||
+    prev.address !== next.address ||
+    prev.passphrase !== next.passphrase;
   status.value = next;
-  if (!next.active || next.phase === 'passphrase') {
-    // 口令态不再轮询：地址已经失效，再问也不会有新情况；重新生成会重新开启轮询。
+  if (!next.active) {
     clearPoll();
     clearIdle();
+    clearTick();
+    idleDeadline.value = 0;
     return;
   }
-  if (pollTimer === null) {
+  if (next.phase === 'passphrase') {
+    // 口令态不再轮询：地址已经失效，再问也不会有新情况；重新生成会重新开启轮询。
+    // 但自动关闭计时照常走（对方迟迟不扫口令时也不能留一个没人看管的监听）。
+    clearPoll();
+  } else if (pollTimer === null) {
     pollTimer = window.setInterval(() => {
       void refresh();
     }, POLL_MS);
   }
-  touch();
+  if (changed) {
+    touch();
+  } else {
+    startTick();
+  }
 }
 
 async function refresh(): Promise<void> {
@@ -114,6 +169,8 @@ function regenerate(): void {
 async function shutdown(): Promise<void> {
   clearPoll();
   clearIdle();
+  clearTick();
+  idleDeadline.value = 0;
   status.value = null;
   try {
     await mobileApi.shareStop();
@@ -215,7 +272,23 @@ onBeforeUnmount(() => {
       <p v-if="error" class="form-error">{{ error }}</p>
     </template>
 
-    <p class="hint idle-note">窗口会在五分钟无操作后自动关闭；关闭即停止局域网监听。</p>
+    <p class="hint idle-note">
+      <template v-if="active">
+        窗口将在 <strong class="idle-count">{{ remainingText }}</strong> 后自动关闭；关闭即停止局域网监听。
+      </template>
+      <template v-else>窗口会在五分钟无操作后自动关闭；关闭即停止局域网监听。</template>
+    </p>
+    <div
+      v-if="active"
+      class="idle-meter"
+      role="progressbar"
+      aria-label="自动关闭倒计时"
+      :aria-valuemin="0"
+      :aria-valuemax="100"
+      :aria-valuenow="Math.round(remainingPct)"
+    >
+      <div class="idle-meter-fill" :style="{ width: remainingPct + '%' }"></div>
+    </div>
     </div>
 
     <template #footer>
@@ -275,6 +348,26 @@ onBeforeUnmount(() => {
 .idle-note {
   margin: 4px 0 0;
   font-size: 11px;
+}
+
+.idle-count {
+  font-variant-numeric: tabular-nums;
+  color: var(--el-color-primary, #2563eb);
+}
+
+.idle-meter {
+  height: 4px;
+  margin-top: 8px;
+  border-radius: 999px;
+  background: var(--surface-2, rgba(127, 127, 127, 0.16));
+  overflow: hidden;
+}
+
+.idle-meter-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--el-color-primary, #2563eb);
+  transition: width 0.5s linear;
 }
 
 .form-error {

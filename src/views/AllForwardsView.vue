@@ -6,6 +6,8 @@ import { ElMessage } from 'element-plus';
 import { useServersStore } from '../models/servers';
 import { useTunnelsStore } from '../models/tunnels';
 import { useSelectionStore } from '../models/selection';
+import { useDesktopPrefsStore } from '../models/desktopPrefs';
+import { currentEndpointAddress } from '../models/endpoints';
 import { withTimeout } from '../models/asyncAction';
 import { matchesQuery, type ForwardLike } from '../models/forwardView';
 import type { TunnelView } from '../api/types';
@@ -19,6 +21,7 @@ const emit = defineEmits<{
 const servers = useServersStore();
 const forwards = useTunnelsStore();
 const selection = useSelectionStore();
+const prefs = useDesktopPrefsStore();
 
 const query = ref('');
 /** 开 = 显示全部；关 = 只看启用的（auto_start）。 */
@@ -130,6 +133,19 @@ function remove(view: TunnelView) {
     }
   });
 }
+
+function hostLabel(server: {
+  username: string;
+  host: string;
+  port: number;
+  endpoints?: import('../api/types').ServerEndpoint[];
+}): string {
+  const address = currentEndpointAddress(server, prefs.endpointMode);
+  if (!address) {
+    return `${server.username}@（没有${prefs.endpointMode === 'wan' ? '外网' : '内网'}入口）`;
+  }
+  return `${server.username}@${address.host}`;
+}
 </script>
 
 <template>
@@ -173,7 +189,7 @@ function remove(view: TunnelView) {
             {{ group.server?.name ?? '未知隧道' }}
           </button>
           <span class="group-host mono">
-            {{ group.server ? `${group.server.username}@${group.server.host}` : '' }}
+            {{ group.server ? hostLabel(group.server) : '' }}
           </span>
           <span class="group-count">{{ group.rows.length }}</span>
         </header>

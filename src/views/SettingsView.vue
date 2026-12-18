@@ -16,6 +16,7 @@ import { useServersStore } from '../models/servers';
 import { THEMES, useThemeStore } from '../models/theme';
 import { useUpdateStore } from '../models/update';
 import { useDesktopPrefsStore } from '../models/desktopPrefs';
+import { currentEndpointAddress } from '../models/endpoints';
 import { withTimeout } from '../models/asyncAction';
 import {
   openExternal,
@@ -323,7 +324,14 @@ function nameOf(id: string): string {
 
 function hostOf(id: string): string {
   const server = servers.servers.find((item) => item.id === id);
-  return server ? `${server.username}@${server.host}` : '';
+  if (!server) {
+    return '';
+  }
+  const address = currentEndpointAddress(server, prefs.endpointMode);
+  if (!address) {
+    return `${server.username}@（没有${prefs.endpointMode === 'wan' ? '外网' : '内网'}入口）`;
+  }
+  return `${server.username}@${address.host}`;
 }
 
 /**

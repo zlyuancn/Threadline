@@ -14,6 +14,8 @@ import VmsPanel from './admin/VmsPanel.vue';
 // xterm 约 74 kB（gzip）：只有真的进「终端」才该下载它
 const TerminalPanel = defineAsyncComponent(() => import('./admin/TerminalPanel.vue'));
 import { useServersStore } from '../models/servers';
+import { useDesktopPrefsStore } from '../models/desktopPrefs';
+import { currentEndpointAddress } from '../models/endpoints';
 import {
   clockText,
   formatKb,
@@ -32,11 +34,22 @@ const emit = defineEmits<{
 }>();
 
 const servers = useServersStore();
+const prefs = useDesktopPrefsStore();
 const admin = useServerAdminStore();
 
 const active = ref('overview');
 
 const server = computed(() => servers.servers.find((s) => s.id === props.serverId) ?? null);
+const serverAddr = computed(() => {
+  if (!server.value) {
+    return '';
+  }
+  const address = currentEndpointAddress(server.value, prefs.endpointMode);
+  if (!address) {
+    return `${server.value.username}@（没有${prefs.endpointMode === 'wan' ? '外网' : '内网'}入口）`;
+  }
+  return `${server.value.username}@${address.host}:${address.port}`;
+});
 const overview = computed(() => admin.overview);
 const activeModule = computed(() => admin.modules.find((m) => m.id === active.value) ?? null);
 
@@ -605,7 +618,7 @@ const systemRows = computed(() => {
           <span class="admin-id-text">
             <span class="admin-title">{{ server?.name || '服务器管理' }}</span>
             <span class="admin-sub mono">
-              {{ server ? `${server.username}@${server.host}:${server.port}` : serverId }}
+              {{ server ? serverAddr : serverId }}
             </span>
           </span>
           <svg
@@ -644,7 +657,11 @@ const systemRows = computed(() => {
             <span class="admin-picker-main">
               <span class="admin-picker-name">{{ item.name }}</span>
               <span class="admin-picker-addr mono">
-                {{ item.username }}@{{ item.host }}:{{ item.port }}
+                {{
+                  currentEndpointAddress(item, prefs.endpointMode)
+                    ? `${item.username}@${currentEndpointAddress(item, prefs.endpointMode)!.host}:${currentEndpointAddress(item, prefs.endpointMode)!.port}`
+                    : `${item.username}@（没有${prefs.endpointMode === 'wan' ? '外网' : '内网'}入口）`
+                }}
               </span>
             </span>
             <svg

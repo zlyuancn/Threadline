@@ -11,8 +11,10 @@ import { applySchemeChange, type Scheme } from '../models/forwardForm';
 import {
   buildEndpoints,
   draftFromEndpoints,
+  primaryEndpoint,
   emptyEndpoints,
   hasInvalidPort,
+  currentEndpointAddress,
 } from '../models/endpoints';
 import {
   defaultHeaderRewrite,
@@ -27,6 +29,7 @@ import ForwardCard from '../components/ForwardCard.vue';
 import InfoTip from '../components/InfoTip.vue';
 
 import { useSelectionStore } from '../models/selection';
+import { useDesktopPrefsStore } from '../models/desktopPrefs';
 import {
   importIcon,
   isTauri,
@@ -45,6 +48,8 @@ const forwards = useTunnelsStore();
 const tunnels = useServersStore();
 // 隧道列表在侧栏（App.vue），选中态必须共享，否则点左边右边不动。
 const selection = useSelectionStore();
+// 网络位置：卡片上显示的地址必须跟着当前位置走。
+const prefs = useDesktopPrefsStore();
 
 const props = defineProps<{
   /** 从「应用」「所有转发」跳转过来：滚动到这张卡并打开它的编辑弹窗。 */
@@ -166,8 +171,6 @@ async function run(key: string, work: () => Promise<void>) {
 interface TunnelForm {
   id: string | null;
   name: string;
-  host: string;
-  port: number;
   /** 内网 / 外网入口；主机留空表示这一条不设。 */
   lan_host: string;
   lan_port: number;
@@ -182,8 +185,9 @@ interface TunnelForm {
 
 /**
  * 两条入口的折叠 / 回显在 `models/endpoints.ts`（纯件，可测）。
- * 两条都空 = 不设入口，内网 / 外网都用 `host:port`；只填一条时另一边**没有入口**
- * （核心会直接报错，不回退到 `host:port`）——这是刻意的，静默回退等于骗人。
+ * 界面只给「内网入口」「外网入口」两栏；只填一条时另一边**没有入口**
+ * （核心会直接报错，不回退）——这是刻意的，静默回退等于骗人。
+ * 核心仍要求的 `host:port` 字段由第一条有主机的入口派生。
  */
 
 const tunnelDialog = ref(false);
@@ -212,10 +216,15 @@ async function testTunnel() {
      * 根本没有凭据，于是"明明贴了私钥，却报这条隧道还没填密码"。
      */
     const draft = !form.id || form.secret.trim() !== '';
+    const primary = primaryEndpoint(form);
+    if (draft && !primary) {
+      ElMessage.warning('内网入口和外网入口至少填一个');
+      return;
+    }
     const report = draft
       ? await tunnels.probeDraft({
-          host: form.host,
-          port: form.port,
+          host: primary!.host,
+          port: primary!.port,
           username: form.username,
           credential_kind: form.kind,
           secret: form.secret,
@@ -243,8 +252,6 @@ function emptyTunnel(): TunnelForm {
   return {
     id: null,
     name: '',
-    host: '',
-    port: 22,
     ...emptyEndpoints(),
     username: 'root',
     kind: 'password',
@@ -268,9 +275,7 @@ function openTunnel(row?: {
     tunnelForm.value = {
       id: row.id,
       name: row.name,
-      host: row.host,
-      port: row.port,
-      ...draftFromEndpoints(row.endpoints),
+      ...draftFromEndpoints(row.endpoints, row.host, row.port),
       username: row.username,
       kind: row.credential_kind ?? 'password',
       secret: '',
@@ -288,8 +293,8 @@ async function saveTunnel() {
   if (tunnelSaving.value) {
     return;
   }
-  if (!form.name.trim() || !form.host.trim() || !form.username.trim()) {
-    ElMessage.warning('名称、主机、用户名都要填');
+  if (!form.name.trim() || !form.username.trim()) {
+    ElMessage.warning('名称和用户名都要填');
     return;
   }
   if (!form.id && !form.secret.trim()) {
@@ -297,19 +302,24 @@ async function saveTunnel() {
     return;
   }
   const endpoints = buildEndpoints(form);
+  if (endpoints.length === 0) {
+    ElMessage.warning('内网入口和外网入口至少填一个');
+    return;
+  }
   if (hasInvalidPort(endpoints)) {
     ElMessage.warning('入口端口要在 1..=65535');
     return;
   }
+  const primary = endpoints[0];
 
   tunnelSaving.value = true;
   try {
     const ok = form.id
       ? await tunnels.updateServer(form.id, {
           name: form.name,
-          host: form.host,
-          port: form.port,
-          // 整组替换：清掉两条入口时传空数组，核心会回到「只用上面的主机」。
+          host: primary.host,
+          port: primary.port,
+          // 整组替换：两条入口都传空时核心会回到「只用 host:port」，界面已拦住这种保存。
           endpoints,
           username: form.username,
           kind: form.kind,
@@ -319,8 +329,8 @@ async function saveTunnel() {
         })
       : await tunnels.createServer({
           name: form.name,
-          host: form.host,
-          port: form.port,
+          host: primary.host,
+          port: primary.port,
           endpoints,
           username: form.username,
           kind: form.kind,
@@ -400,12 +410,31 @@ async function toggleTunnel(row: { id: string; name: string; enabled: boolean },
   }
 }
 
+/** 卡片上显示的地址：跟着当前位置走；缺入口如实说没有。 */
+const selectedAddress = computed(() => {
+  const server = selected.value?.server;
+  if (!server) {
+    return '';
+  }
+  const address = currentEndpointAddress(server, prefs.endpointMode);
+  if (!address) {
+    return `${server.username}@（没有${prefs.endpointMode === 'wan' ? '外网' : '内网'}入口）`;
+  }
+  return `${server.username}@${address.host}:${address.port}`;
+});
+
 const knownNote = ref<Record<string, { tone: string; text: string }>>({});
 
 /** 用本机 known_hosts 记录做参照物（终端 ssh 过一次就有）。 */
-async function checkKnown(server: { id: string; host: string; port: number }) {
+async function checkKnown(server: {
+  id: string;
+  host: string;
+  port: number;
+  endpoints?: ServerEndpoint[];
+}) {
   const pending = tunnels.pendingFingerprint(server.id);
-  const lookup = await knownHostsFingerprint(server.host, server.port);
+  const address = currentEndpointAddress(server, prefs.endpointMode) ?? server;
+  const lookup = await knownHostsFingerprint(address.host, address.port);
   if (lookup.found && lookup.fingerprint === pending) {
     knownNote.value[server.id] = { tone: 'ok', text: '✓ 与本机 known_hosts 一致，可以信任' };
   } else if (lookup.found) {
@@ -1315,7 +1344,7 @@ function tunnelDot(row: { server: { id: string } }): string {
             {{
               selectedIsLocal
                 ? '本机程序 · 转发直接连本机端口'
-                : `${selected.server.username}@${selected.server.host}:${selected.server.port}`
+                : selectedAddress
             }}
           </div>
 
@@ -1476,12 +1505,6 @@ function tunnelDot(row: { server: { id: string } }): string {
         <el-form-item label="名称">
           <el-input v-model="tunnelForm.name" placeholder="便于辨认，例如 办公室" />
         </el-form-item>
-        <el-form-item label="主机">
-          <div style="display: flex; gap: 8px; width: 100%">
-            <el-input v-model="tunnelForm.host" placeholder="IP 或域名" style="flex: 1" />
-            <el-input-number v-model="tunnelForm.port" :min="1" :max="65535" controls-position="right" style="width: 120px" />
-          </div>
-        </el-form-item>
         <el-form-item label="内网入口">
           <div style="display: flex; gap: 8px; width: 100%">
             <el-input
@@ -1516,8 +1539,7 @@ function tunnelDot(row: { server: { id: string } }): string {
         </el-form-item>
         <el-form-item label=" ">
           <div class="hint" style="margin-top: 0">
-            两条都留空＝内网 / 外网都用上面的主机（旧配置就是这样，不改也能用）。只填一条时，
-            另一边<b>没有入口</b>，切过去会直接报错，不会退回上面的主机。
+            内网 / 外网各填一个地址；只填一条时，另一边<b>没有入口</b>，切过去会直接报错。
           </div>
         </el-form-item>
         <el-form-item label="用户名">
