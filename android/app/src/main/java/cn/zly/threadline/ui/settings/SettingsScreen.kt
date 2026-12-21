@@ -53,10 +53,15 @@ fun SettingsScreen(
     onOpenImport: () -> Unit,
     onOpenLogs: () -> Unit,
     onRefresh: () -> Unit,
+    onInstallRootCa: () -> Unit,
     scrollToKeepAlive: Boolean = false,
     onKeepAliveScrolled: () -> Unit = {},
 ) {
     val coreVersion = remember { runCatching { buildInfo() }.getOrDefault("核心未加载") }
+    // 没有 https 本地 TLS 终止转发时不显示装根入口，避免误以为必须安装。
+    val showRootCa = RootCaRules.needsInstallEntry(
+        snapshot.tunnels.map { RootCaCandidate(it.scheme, it.domain, it.remoteScheme) },
+    )
     val scroll = rememberScrollState()
     // 从提醒横幅点「去设置」进来时，等首帧布局完成再滚到底部，让「后台保活」清单露出来。
     LaunchedEffect(scrollToKeepAlive) {
@@ -135,6 +140,33 @@ fun SettingsScreen(
                 }
             }
 
+            if (showRootCa) {
+                SectionTitle("HTTPS 转发证书（按需）")
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = TlColors.Card),
+                ) {
+                    Column {
+                        SettingItem(
+                            title = "安装本地根证书（通常不需要）",
+                            detail = "只有用 Chrome 等第三方 App 打开 https://127.0.0.x 的本地 TLS 终止转发时，才需要让系统信任本机网关根；" +
+                                "内置浏览器直接信任核心的根，不需要安装。" +
+                                "点了会把根导出到「下载」并说明在系统设置里安装 CA 证书的步骤（Android 11 起只能手动安装）。",
+                            onClick = onInstallRootCa,
+                        )
+                        HorizontalDivider(color = TlColors.Line)
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Hint(
+                                "本入口只在存在「https 入口 + 远端 http」转发时出现；" +
+                                    "不装根不影响内置浏览器、http 转发和 tcp 端口转发。" +
+                                    "清空应用数据后核心会重建根，届时需要重新安装。",
+                            )
+                        }
+                    }
+                }
+            }
+
             SectionTitle("后台保活")
             KeepAliveSection()
 
@@ -170,7 +202,7 @@ fun SettingsScreen(
                     SettingItem(title = "核心", detail = coreVersion)
                     HorizontalDivider(color = TlColors.Line)
                     Column(modifier = Modifier.padding(14.dp)) {
-                        Hint("手机端只消费电脑端下发的配置：不新建服务器、不改凭据。")
+                        Hint("手机端只消费电脑端下发的服务器与凭据：不新建服务器、不改凭据；应用转发可在手机上增删改。")
                     }
                 }
             }

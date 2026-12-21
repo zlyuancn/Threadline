@@ -18,11 +18,11 @@
 | 项 | 决定 | 依据 |
 |---|---|---|
 | 定位 | **B 档**：App 内自用（`-L` + 内置浏览器）**并**让第三方 App 共用本地端口 | 2026-11-19 用户选 B |
-| C 档（DNS 劫持） | **本次不做**，保留为后续独立阶段 | 同上，B 不占用 VPN 资源，C 可后加且不冲突 |
+| C 档（DNS 劫持） | **不做（2026-12-21 拍板放弃，见 `docs/decisions/0006-mobile-drop-domain-access.md`）** | 原留给后续独立阶段；因 Android 不能绑定 80/443、免端口需 TUN 用户态 TCP 转发，用户决定放弃 |
 | 技术栈 | Kotlin + Jetpack Compose（UI）+ Rust 共享核心（`russh` 数据面）经 UniFFI 绑定 | 见「技术选型」 |
 | 仓库形态 | **同仓**：`android/`（Gradle 工程）+ `crates/tl-mobile`（UniFFI 门面） | 用户明确「不新增仓库」 |
 | 域名 / hosts | **不做**：Android 写 `system` 分区需 root，且内置浏览器不需要域名 | 见「不做什么」 |
-| 本地 CA 装根 | **不做**：Android 7+ App 不信用户证书，改用 WebView 自带信任 | 见「HTTPS 三格」 |
+| 本地 CA 装根 | **引导安装，不静默**：内置 WebView 用核心导出的根验链（不依赖装根）；设置页在存在「https 入口 + 远端 http + 带域名」转发时显示「安装本地根证书」入口——Android 11+ 导出根 PEM 到系统「下载」并引导用户到系统设置手动安装 CA，Android 10 及以下走 `KeyChain.createInstallIntent` 系统确认，供 Chrome 等第三方 App 使用 | 见「HTTPS 三格」与 `docs/decisions/0006-mobile-drop-domain-access.md` |
 
 ## 产品形态与术语（2026-11-23 修订）
 
@@ -670,7 +670,7 @@ UniFFI 的已知成本（必须接受）：Kotlin 绑定底层走 **JNA**，需�
 | 原子存储 | `ReplaceFileW` + 占用重试 | 同目录 `rename`（原子替换语义一致） | `foundation/atomic.rs` 已有平台分流点 |
 | 文件锁 | `fs2` | `fs2`（Android 有 `flock`） | 单实例互斥改为「前台服务单例」，文件锁仅防重入 |
 | hosts | 托管区块 + UAC | **无** | 不做域名，入口直接是 `127.0.0.x:port` |
-| 本地 CA / 装根 | 自带 CA + certutil | **无** | 见「HTTPS 三格」 |
+| 本地 CA / 装根 | 自带 CA + certutil | 核心自带网关根（Keystore 封存），内置浏览器在 `onReceivedSslError` 用核心导出的根验链后放行；设置页可引导用户安装根证书给第三方 App（Android 11+ 导出到「下载」+ 系统设置手动安装 CA，见下文） | 见「HTTPS 三格」 |
 | 开机自启 | 计划任务（SYSTEM） | **不做**（首发） | 前台服务 + 通知足够；真要自启得处理厂商后台限制 |
 | 日志 | 文件 + `/logs` 接口 | logcat + `filesDir/logs/`，设置页可导出 | — |
 
@@ -693,7 +693,7 @@ UniFFI 的已知成本（必须接受）：Kotlin 绑定底层走 **JNA**，需�
 - 用系统 **WebView（Chromium 内核）**，不是 Chrome（Chrome 不可嵌入）。
 - **直接加载真实 TCP 地址** `http://127.0.0.5:8123`，**禁止**用 `shouldInterceptRequest` 做请求代理：
   它只覆盖 http(s) 资源请求，**WebSocket 与流式下载拦不住**，而 HA / noVNC / Jupyter / Proxmox 都依赖 WebSocket。
-- `network_security_config`：只对 `127.0.0.0/8` 放行 cleartext；预留一张打包在 apk 内的根，供后续 https 本地终止。
+- `network_security_config`：只对 `127.0.0.0/8` 放行 cleartext。https 本地 TLS 终止的根是核心**运行时生成**的（Keystore 封存私钥），无法静态打包进该配置；改由内置浏览器在 `onReceivedSslError` 时用核心导出的根 PEM（门面 `gatewayRootPem`）亲自验链与 SAN，只放行「回环入口 + 未受信任错误 + 叶子由该根签发」的情况（`LocalTlsTrust.kt`）。
 - **单页单实例**：只保留一个 WebView，切换服务直接 `loadUrl` 新地址（不做多标签、不保留页面状态）；
   返回键先 `goBack`，已在首页则关闭浏览器回到应用页。
 - 每条服务可带 `open_path`（如 `/admin`），只在**首次加载**时拼进地址；之后由 WebView 自己导航。
@@ -703,8 +703,24 @@ UniFFI 的已知成本（必须接受）：Kotlin 绑定底层走 **JNA**，需�
 | 场景 | 安卓做法 |
 |---|---|
 | 远端 http、入口 http | 直通，`http://127.0.0.x:port` |
-| 远端 https、自签/内网 CA | **本地 TLS 终止**：核心用自己的根签叶子，WebView 通过 `network_security_config` 信这张根 |
-| 远端 https、公网可信证书 | 透传，WebView 当作普通 https 访问 `127.0.0.x`（证书 SAN 不含该 IP → 会报错，此格首发**不支持**，文档写明） |
+| 远端 https、自签/内网 CA | （设计目标）本地 TLS 终止：核心用自己的根签叶子，WebView 信这张根；当前实现覆盖「入口 https → 远端 http」②：导入保留 `domain` 作叶子 SAN、不分配 `domain_host`（入口仍是回环别名），WebView 用核心导出的根验链后放行 |
+| 远端 https、公网可信证书 | 透传，WebView 当作普通 https 访问 `127.0.0.x`（证书 SAN 不含该 IP → 会报错，此格首发**不支持**，文档写明；手机端显示可读的证书校验失败原因，不 `proceed`） |
+
+**第三方 App 装根（Android 11+ 平台限制，2026-12-21 真机实测）**：从 Android 11（API 30）起，普通应用不能再通过
+`KeyChain.createInstallIntent()` 安装 CA 证书（[Android 11 行为变更](https://developer.android.com/about/versions/11/behavior-changes-all)；
+Android 17 真机只弹出无「安装」按钮的「必须在设置中安装」提示，且文案显示「由 null 提供」）。Android 17 上 `createInstallIntent`
+的官方说明也明确「API 30–37 不能用于安装 CA 证书，应提供证书文件让用户从设置里装」。因此本机实现：
+
+- 设置页仅在存在 `scheme=https` + 远端 `http` + 带 `domain` 的转发时显示「HTTPS 转发证书（按需）」分组（`RootCaRules`）；
+- 点击入口：核心未就绪提示「核心还没起来，稍后再试」；Android 11+ 用 MediaStore 把根 PEM 导出到
+  系统「下载/`threadline-root-ca.crt`」（MIME `application/x-x509-ca-cert`），弹引导对话框说明
+  「设置 → 安全 → 更多安全设置 → 加密与凭据 → 安装证书 → CA 证书」并提供「打开系统设置」；Android 10 及以下仍走
+  `KeyChain.createInstallIntent()` 系统确认弹窗；不静默安装；
+- 真机结果（2026-12-21，Redmi K80 Ultra / Android 17，A-52 通过）：设置 → 安全 → 更多安全设置 → 加密与凭据 → 安装证书 → CA 证书 →
+  选 `下载/threadline-root-ca.crt` → 系统「您的数据将不再是私密的」警告点「仍然安装」（按系统提示完成验证/命名）→
+  「受信任的凭据 → 用户」出现 `Threadline Local Gateway Root`；装根前 Chrome 打开 `https://127.0.0.2:18091` 报
+  「您的连接不是私密连接」，装根后正常显示「服务A」、Cookie 与 WebSocket `hello-服务A`。重复点击入口会清理同前缀旧导出，
+  只保留一份 `threadline-root-ca.crt`（不再产生 `(1)` 副本）；清空应用数据后核心重建根，旧根失效需重新导出安装。
 
 ## 分层归属
 
@@ -722,19 +738,18 @@ UniFFI 的已知成本（必须接受）：Kotlin 绑定底层走 **JNA**，需�
 ## 不做什么（首发边界）
 
 - **不做** `-R` 远程转发、**不做** `-D` SOCKS5（沿用 v1 铁律 8）。
-- **不做** hosts 写入、**不做**域名、**不做**装根证书。
+- **不做** hosts 写入、**不做**域名（2026-12-21 放弃 C 档，见下）；**不静默装根**（设置页可引导用户主动安装根证书，供第三方 App 使用）。
 - **不做**开机自启、**不做**零登录会话（安卓没有这个概念）。
 - **不做**桌面那个「服务器管理」面板（概览 / 容器 / 控制台）：它依赖 PTY 与采集脚本，功能上可复用，
   但手机上 320dp 宽装不下，二期再评估。
-- **不做** C 档 DNS 劫持——它是独立的一层，接入点见下节。
+- **不做** C 档 DNS 劫持——2026-12-21 用户拍板放弃（理由与代价见 `docs/decisions/0006-mobile-drop-domain-access.md`）。
 
-## C 档（DNS 劫持）后续接入点
+## C 档（DNS 劫持）已放弃（2026-12-21）
 
-影响面已经预留：
-
-- 核心不需要改：C 只多一个「域名 → `127.0.0.x`」的解析应答器，数据来自现有 `domain` / `domain_host` 字段。
-- 新增 Kotlin 侧 `VpnService`（tun 只承载虚拟 DNS 地址的 UDP 53），未托管域名转发给手机原 DNS 或家里 DNS。
-- 前置条件由用户处理：关「私人 DNS」与 Chrome「安全 DNS」；App 只做检测与提示，不代替修改。
+原预留的接入点（核心 DNS 应答器「域名 → `127.0.0.x`」+ Kotlin `VpnService` 只承载虚拟 DNS 地址 UDP 53 + 用户关私人 DNS / DoH 提示）
+不再实施：Android 普通应用无法绑定 80/443，免端口的域名直达需在 TUN 内自建用户态 TCP 转发，用户明确「还是放弃域名吧」。
+手机端入口继续只用 `127.0.0.x:port`；域名仍作为本地 TLS 叶子证书 SAN 保留。
+拍板记录见 `docs/decisions/0006-mobile-drop-domain-access.md`；如将来重拾，应重新设计而非续用本节接入点。
 
 ## 阶段划分
 

@@ -407,6 +407,23 @@ impl TunnelStore {
     }
 
     pub fn create(&self, req: CreateTunnelRequest) -> Result<TunnelStatus> {
+        self.create_inner(req, true)
+    }
+
+    /// 手机端导入建转发：`domain` 只作本地 TLS 证书 SAN，**不分配 `domain_host`**。
+    ///
+    /// 手机没有 hosts，入口仍是 `local_host`（串在回环别名上）；`effective_addr` 在
+    /// `domain_host` 为空时会回落到 `local_host`，而 `entry_mode` 仍能凭 `domain` 判定
+    /// 「本地 https → 远端 http」的 TLS 终止。
+    pub fn create_mobile(&self, req: CreateTunnelRequest) -> Result<TunnelStatus> {
+        self.create_inner(req, false)
+    }
+
+    fn create_inner(
+        &self,
+        req: CreateTunnelRequest,
+        assign_domain_host: bool,
+    ) -> Result<TunnelStatus> {
         validate_create(&req)?;
         if !self.servers.exists(&req.server_id)? {
             return Err(anyhow!("服务器不存在：{}", req.server_id));
@@ -417,7 +434,7 @@ impl TunnelStore {
             return Err(anyhow!("隧道名已存在：{}", req.name));
         }
         let domain = validate_domain(&req.domain)?;
-        let domain_host = if domain.is_empty() {
+        let domain_host = if domain.is_empty() || !assign_domain_host {
             String::new()
         } else {
             domain_host_for(&file.items, &domain, None)?
@@ -460,6 +477,21 @@ impl TunnelStore {
     }
 
     pub fn patch(&self, id: &str, req: PatchTunnelRequest) -> Result<TunnelStatus> {
+        self.patch_inner(id, req, true)
+    }
+
+    /// 手机端编辑转发：与 `patch` 同一套校验与运行态处理，差别只在**不分配 `domain_host`**
+    /// （域名仍作本地 TLS 证书 SAN，入口继续走 `local_host`）。
+    pub fn patch_mobile(&self, id: &str, req: PatchTunnelRequest) -> Result<TunnelStatus> {
+        self.patch_inner(id, req, false)
+    }
+
+    fn patch_inner(
+        &self,
+        id: &str,
+        req: PatchTunnelRequest,
+        assign_domain_host: bool,
+    ) -> Result<TunnelStatus> {
         if let Some(server_id) = &req.server_id {
             if !self.servers.exists(server_id)? {
                 return Err(anyhow!("服务器不存在：{server_id}"));
@@ -536,10 +568,15 @@ impl TunnelStore {
                 candidate.domain = String::new();
                 candidate.domain_host = String::new();
             } else {
-                // 域名没变就保持原地址；改域名则跟同域名的同伴共用，或从池里取新的。
-                let keep = candidate.domain == domain && !candidate.domain_host.is_empty();
-                if !keep {
-                    candidate.domain_host = domain_host_for(&file.items, &domain, Some(id))?;
+                if assign_domain_host {
+                    // 域名没变就保持原地址；改域名则跟同域名的同伴共用，或从池里取新的。
+                    let keep = candidate.domain == domain && !candidate.domain_host.is_empty();
+                    if !keep {
+                        candidate.domain_host = domain_host_for(&file.items, &domain, Some(id))?;
+                    }
+                } else {
+                    // 手机端没有 hosts：域名只作 SAN，入口始终是 local_host。
+                    candidate.domain_host = String::new();
                 }
                 candidate.domain = domain;
             }
@@ -1845,6 +1882,56 @@ mod tests {
         let mut b = create_req("b", &f.server_id, 18099);
         b.local_host = "127.0.0.9".into();
         f.tunnels.create(b).expect("不同回环地址上的同端口必须允许");
+    }
+
+    #[test]
+    fn create_mobile_keeps_domain_as_san_without_domain_host() {
+        let f = fixture("mobile-san");
+        let mut req = create_req("面板", &f.server_id, 18443);
+        req.local_host = "127.0.0.7".into();
+        req.scheme = "https".into();
+        req.remote_scheme = Some("http".into());
+        req.domain = "home.example.com".into();
+        let created = f.tunnels.create_mobile(req).expect("create mobile");
+        let dto = f.tunnels.view(&created.id).unwrap().definition;
+        assert_eq!(dto.domain, "home.example.com");
+        assert!(
+            dto.domain_host.is_empty(),
+            "手机没有 hosts，不分配 domain_host"
+        );
+        assert_eq!(
+            effective_addr(&dto),
+            ("127.0.0.7", 18443),
+            "入口仍走 local_host"
+        );
+        assert_eq!(entry_mode(&dto).unwrap(), EntryMode::Terminate);
+    }
+
+    #[test]
+    fn patch_mobile_keeps_domain_as_san_without_domain_host() {
+        let f = fixture("mobile-patch-san");
+        let mut req = create_req("面板", &f.server_id, 18443);
+        req.local_host = "127.0.0.7".into();
+        req.scheme = "https".into();
+        req.remote_scheme = Some("http".into());
+        req.domain = "home.example.com".into();
+        let created = f.tunnels.create_mobile(req).expect("create mobile");
+        let patched = f
+            .tunnels
+            .patch_mobile(
+                &created.id,
+                PatchTunnelRequest {
+                    domain: Some("New.Example.com".into()),
+                    local_port: Some(19443),
+                    ..Default::default()
+                },
+            )
+            .expect("patch mobile");
+        let dto = f.tunnels.view(&patched.id).unwrap().definition;
+        assert_eq!(dto.domain, "new.example.com");
+        assert!(dto.domain_host.is_empty());
+        assert_eq!(effective_addr(&dto), ("127.0.0.7", 19443));
+        assert_eq!(entry_mode(&dto).unwrap(), EntryMode::Terminate);
     }
 
     #[test]

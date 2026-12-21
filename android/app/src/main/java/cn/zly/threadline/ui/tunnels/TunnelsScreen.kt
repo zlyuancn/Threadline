@@ -72,9 +72,13 @@ fun TunnelsScreen(
     onToggleTunnel: (TunnelInfo, Boolean) -> Unit,
     onOpenImport: () -> Unit,
     onOpenKeepAlive: () -> Unit,
+    onAddForward: (String) -> Unit,
+    onEditForward: (TunnelInfo) -> Unit,
+    onRemoveForward: (String) -> Unit,
 ) {
-    // 只存 id：旋转屏幕后弹窗还在，删除时按 id 重新定位服务器。
+    // 只存 id：旋转屏幕后弹窗还在，删除时按 id 重新定位服务器 / 转发。
     var pendingRemovalId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingForwardRemovalId by rememberSaveable { mutableStateOf<String?>(null) }
 
     Column(modifier = Modifier.fillMaxSize()) {
         ScreenHeader(
@@ -96,7 +100,7 @@ fun TunnelsScreen(
                         Text("还没有服务器", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = TlColors.Ink)
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            "服务器与隧道都由电脑端配置，手机端只消费。先导入一份配置。",
+                            "服务器与登录材料由电脑端配置并导入；应用转发可以点右上角「+」或在服务器卡上添加。",
                             fontSize = 13.sp,
                             lineHeight = 20.sp,
                             color = TlColors.Muted,
@@ -148,7 +152,10 @@ fun TunnelsScreen(
                     mode = snapshot.endpointMode,
                     onToggleServer = { onToggleServer(server.id) },
                     onRequestRemove = { pendingRemovalId = server.id },
+                    onAddForward = { onAddForward(server.id) },
                     onToggleTunnel = onToggleTunnel,
+                    onEditTunnel = onEditForward,
+                    onRequestRemoveTunnel = { pendingForwardRemovalId = it.id },
                 )
             }
             if (snapshot.error != null) {
@@ -205,6 +212,37 @@ fun TunnelsScreen(
             },
         )
     }
+
+    val pendingForward = pendingForwardRemovalId?.let { id ->
+        snapshot.tunnels.firstOrNull { it.id == id }
+    }
+    if (pendingForward != null) {
+        AlertDialog(
+            onDismissRequest = { pendingForwardRemovalId = null },
+            containerColor = Color.White,
+            title = { Text("删除转发「${pendingForward.name}」？") },
+            text = {
+                Text(
+                    "只会删除这一条应用转发（若在跑会先停掉），不动所属服务器、登录材料与其它服务。",
+                    fontSize = 13.sp,
+                    lineHeight = 20.sp,
+                    color = TlColors.Muted,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val id = pendingForward.id
+                    pendingForwardRemovalId = null
+                    onRemoveForward(id)
+                }) {
+                    Text("删除", color = TlColors.Err)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingForwardRemovalId = null }) { Text("取消") }
+            },
+        )
+    }
 }
 
 @Composable
@@ -214,7 +252,10 @@ private fun ServerCard(
     mode: EndpointMode,
     onToggleServer: () -> Unit,
     onRequestRemove: () -> Unit,
+    onAddForward: () -> Unit,
     onToggleTunnel: (TunnelInfo, Boolean) -> Unit,
+    onEditTunnel: (TunnelInfo) -> Unit,
+    onRequestRemoveTunnel: (TunnelInfo) -> Unit,
 ) {
     val allRunning = tunnels.isNotEmpty() && tunnels.all { it.state == "running" }
     val endpoint = when (mode) {
@@ -304,6 +345,13 @@ private fun ServerCard(
                         onDismissRequest = { menuOpen = false },
                     ) {
                         DropdownMenuItem(
+                            text = { Text("添加应用转发") },
+                            onClick = {
+                                menuOpen = false
+                                onAddForward()
+                            },
+                        )
+                        DropdownMenuItem(
                             text = { Text("解除导入", color = TlColors.Err) },
                             onClick = {
                                 menuOpen = false
@@ -336,7 +384,12 @@ private fun ServerCard(
             } else {
                 tunnels.forEachIndexed { index, tunnel ->
                     if (index == 0) HorizontalDivider(color = TlColors.Line)
-                    TunnelRow(tunnel = tunnel, onToggle = { onToggleTunnel(tunnel, tunnel.state != "running") })
+                    TunnelRow(
+                        tunnel = tunnel,
+                        onToggle = { onToggleTunnel(tunnel, tunnel.state != "running") },
+                        onEdit = { onEditTunnel(tunnel) },
+                        onRemove = { onRequestRemoveTunnel(tunnel) },
+                    )
                     if (index != tunnels.lastIndex) {
                         HorizontalDivider(color = TlColors.Line.copy(alpha = 0.6f))
                     }
@@ -347,7 +400,12 @@ private fun ServerCard(
 }
 
 @Composable
-private fun TunnelRow(tunnel: TunnelInfo, onToggle: () -> Unit) {
+private fun TunnelRow(
+    tunnel: TunnelInfo,
+    onToggle: () -> Unit,
+    onEdit: () -> Unit,
+    onRemove: () -> Unit,
+) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -381,6 +439,38 @@ private fun TunnelRow(tunnel: TunnelInfo, onToggle: () -> Unit) {
             }
         }
         Spacer(Modifier.width(8.dp))
+        Box {
+            var menuOpen by remember { mutableStateOf(false) }
+            IconButton(
+                onClick = { menuOpen = true },
+                modifier = Modifier.size(32.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.MoreVert,
+                    contentDescription = "转发操作",
+                    tint = TlColors.Muted,
+                )
+            }
+            DropdownMenu(
+                expanded = menuOpen,
+                onDismissRequest = { menuOpen = false },
+            ) {
+                DropdownMenuItem(
+                    text = { Text("编辑") },
+                    onClick = {
+                        menuOpen = false
+                        onEdit()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("删除", color = TlColors.Err) },
+                    onClick = {
+                        menuOpen = false
+                        onRemove()
+                    },
+                )
+            }
+        }
         Switch(
             checked = tunnel.state == "running",
             onCheckedChange = { onToggle() },

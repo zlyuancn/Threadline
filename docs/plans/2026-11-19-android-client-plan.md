@@ -632,6 +632,13 @@ key  = Argon2id(口令, salt, m=64MiB, t=3)
 **Step 1**：`START_STICKY` + 通知里的「停止全部」动作。
 **Step 2**：`adb shell am kill` 后 10 秒内服务重建、已启用转发自动恢复。
 
+**A4.1 通知实现记录（2026-12-21）**
+
+- HyperOS / MIUI 折叠通知不渲染普通 `addAction`；自定义 `RemoteViews` 通知又会被系统通知过滤折叠进「更多通知」（原生 `canCustomFold` 要求 `contentView != null`），且 Android 17 SystemUI `validateView` 要求自定义视图树内存在 `notification_main_column`（缺失直接丢弃通知）——自定义布局方案放弃并移除。
+- 最终用标准 `Notification.Builder` + `Notification.MediaStyle().setShowActionsInCompactView(0)`：紧凑视图直接显示 action 图标按钮（`android:id/action0`，`content-desc=停止全部`，红色电源矢量 `ic_notification_stop`），折叠态即可点击；`setCategory(CATEGORY_SERVICE)`；`setOnlyAlertOnce(true)`。
+- 渠道换新 id `threadline.core.v2`（`IMPORTANCE_DEFAULT`、静音、不震动、无角标），并删除旧 `threadline.core`（LOW，应用无法提升既有渠道重要性）。
+- 实测：折叠态卡片正常显示、不在「更多通知」；用户点击日志 `通知栏停止全部：停了 1 个会话`，摘要变 `0 / 31`。系统会统一给紧凑按钮图标着色，红色填充与 `setColor` 均不改变图标颜色。
+
 ### Task A4.2：Doze 与厂商后台
 **Step 1**：检测「电池优化」未豁免时给一条可点提示，跳系统设置（**不静默申请**）。
 **Step 2**：连续断线 3 次时在列表顶部给「可能是后台限制」的说明，带 `last_error`。

@@ -49,6 +49,28 @@ pub struct TunnelInfo {
     pub icon: String,
     /// 应用分组名；空串 = 未分组。
     pub group: String,
+    /// 访问域名（手机端只作本地 TLS 证书 SAN）。
+    pub domain: String,
+    /// 实际远端协议：`http` / `https`（由配置与 `scheme` 推导，编辑表单回填用）。
+    pub remote_scheme: String,
+}
+
+/// 手机端新建 / 编辑应用转发的表单草稿（挂到已有服务器）。
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ForwardDraft {
+    pub server_id: String,
+    pub name: String,
+    /// `http` / `https` / `tcp` / `rdp` / `ssh`（校验在核心模型）。
+    pub scheme: String,
+    pub local_port: u16,
+    pub remote_host: String,
+    pub remote_port: u16,
+    /// 访问域名；空串 = 不用域名。
+    pub domain: String,
+    /// `http` / `https` / `auto`（空串等价 `auto`）。
+    pub remote_scheme: String,
+    pub open_path: String,
+    pub note: String,
 }
 
 /// 应用分组清单（按桌面端排好的顺序）；空串组名不在其中。

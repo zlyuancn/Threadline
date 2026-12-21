@@ -53,6 +53,10 @@ fun AppScaffold(
     onOpenLogs: () -> Unit,
     onOpenApp: (TunnelInfo) -> Unit,
     onRefresh: () -> Unit,
+    onInstallRootCa: () -> Unit,
+    onAddForward: (String?) -> Unit,
+    onEditForward: (TunnelInfo) -> Unit,
+    onRemoveForward: (String) -> Unit,
     /** 仅 debug 自动化入口使用（`MainActivity` 读 `tl_tab` extra）；release 恒为 null。 */
     initialTab: String? = null,
 ) {
@@ -103,6 +107,7 @@ fun AppScaffold(
                     onOpenImport = onOpenImport,
                     onOpenApp = onOpenApp,
                     onOpenKeepAlive = openKeepAliveGuide,
+                    onAddForward = { onAddForward(null) },
                 )
 
                 Tab.Tunnels -> TunnelsScreen(
@@ -113,6 +118,9 @@ fun AppScaffold(
                     onToggleTunnel = onToggleTunnel,
                     onOpenImport = onOpenImport,
                     onOpenKeepAlive = openKeepAliveGuide,
+                    onAddForward = { serverId -> onAddForward(serverId) },
+                    onEditForward = onEditForward,
+                    onRemoveForward = onRemoveForward,
                 )
 
                 Tab.Settings -> SettingsScreen(
@@ -121,6 +129,7 @@ fun AppScaffold(
                     onOpenImport = onOpenImport,
                     onOpenLogs = onOpenLogs,
                     onRefresh = onRefresh,
+                    onInstallRootCa = onInstallRootCa,
                     scrollToKeepAlive = scrollToKeepAlive,
                     onKeepAliveScrolled = { scrollToKeepAlive = false },
                 )

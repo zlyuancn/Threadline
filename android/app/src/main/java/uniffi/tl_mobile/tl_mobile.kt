@@ -729,9 +729,13 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_tl_mobile_checksum_func_apply_bundle(
     ): Int
+    external fun uniffi_tl_mobile_checksum_func_create_forward(
+    ): Int
     external fun uniffi_tl_mobile_checksum_func_data_dir(
     ): Int
     external fun uniffi_tl_mobile_checksum_func_fetch_share_bundle(
+    ): Int
+    external fun uniffi_tl_mobile_checksum_func_gateway_root_pem(
     ): Int
     external fun uniffi_tl_mobile_checksum_func_init(
     ): Int
@@ -744,6 +748,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_tl_mobile_checksum_func_list_tunnels(
     ): Int
     external fun uniffi_tl_mobile_checksum_func_preview_bundle(
+    ): Int
+    external fun uniffi_tl_mobile_checksum_func_remove_forward(
     ): Int
     external fun uniffi_tl_mobile_checksum_func_remove_server(
     ): Int
@@ -758,6 +764,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_tl_mobile_checksum_func_stop_tunnel(
     ): Int
     external fun uniffi_tl_mobile_checksum_func_subscribe(
+    ): Int
+    external fun uniffi_tl_mobile_checksum_func_update_forward(
     ): Int
     external fun uniffi_tl_mobile_checksum_func_start_forward(
     ): Int
@@ -821,9 +829,13 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_tl_mobile_fn_func_apply_bundle(`bytes`: RustBuffer.ByValue,`passphrase`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_tl_mobile_fn_func_create_forward(`draft`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_tl_mobile_fn_func_data_dir(uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_tl_mobile_fn_func_fetch_share_bundle(`address`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_tl_mobile_fn_func_gateway_root_pem(uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_tl_mobile_fn_func_init(`dataDir`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
@@ -837,6 +849,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_tl_mobile_fn_func_preview_bundle(`bytes`: RustBuffer.ByValue,`passphrase`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_tl_mobile_fn_func_remove_forward(`id`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     external fun uniffi_tl_mobile_fn_func_remove_server(`serverId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_tl_mobile_fn_func_set_endpoint_mode(`mode`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -850,6 +864,8 @@ internal object UniffiLib {
     external fun uniffi_tl_mobile_fn_func_stop_tunnel(`id`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_tl_mobile_fn_func_subscribe(`listener`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_tl_mobile_fn_func_update_forward(`id`: RustBuffer.ByValue,`draft`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_tl_mobile_fn_func_start_forward(`req`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
@@ -978,10 +994,16 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_tl_mobile_checksum_func_apply_bundle() and 0xFFFF) != 6736) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_tl_mobile_checksum_func_create_forward() and 0xFFFF) != 2772) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_tl_mobile_checksum_func_data_dir() and 0xFFFF) != 10353) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_tl_mobile_checksum_func_fetch_share_bundle() and 0xFFFF) != 22659) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_tl_mobile_checksum_func_gateway_root_pem() and 0xFFFF) != 64146) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_tl_mobile_checksum_func_init() and 0xFFFF) != 46090) {
@@ -1000,6 +1022,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_tl_mobile_checksum_func_preview_bundle() and 0xFFFF) != 46514) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_tl_mobile_checksum_func_remove_forward() and 0xFFFF) != 38396) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_tl_mobile_checksum_func_remove_server() and 0xFFFF) != 53554) {
@@ -1021,6 +1046,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_tl_mobile_checksum_func_subscribe() and 0xFFFF) != 44760) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_tl_mobile_checksum_func_update_forward() and 0xFFFF) != 36144) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_tl_mobile_checksum_func_start_forward() and 0xFFFF) != 48764) {
@@ -1998,6 +2026,96 @@ public object FfiConverterTypeEndpointSwitch: FfiConverterRustBuffer<EndpointSwi
 
 
 /**
+ * 手机端新建 / 编辑应用转发的表单草稿（挂到已有服务器）。
+ */
+data class ForwardDraft (
+    var `serverId`: kotlin.String
+    , 
+    var `name`: kotlin.String
+    , 
+    /**
+     * `http` / `https` / `tcp` / `rdp` / `ssh`（校验在核心模型）。
+     */
+    var `scheme`: kotlin.String
+    , 
+    var `localPort`: kotlin.UShort
+    , 
+    var `remoteHost`: kotlin.String
+    , 
+    var `remotePort`: kotlin.UShort
+    , 
+    /**
+     * 访问域名；空串 = 不用域名。
+     */
+    var `domain`: kotlin.String
+    , 
+    /**
+     * `http` / `https` / `auto`（空串等价 `auto`）。
+     */
+    var `remoteScheme`: kotlin.String
+    , 
+    var `openPath`: kotlin.String
+    , 
+    var `note`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeForwardDraft: FfiConverterRustBuffer<ForwardDraft> {
+    override fun read(buf: ByteBuffer): ForwardDraft {
+        return ForwardDraft(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterUShort.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterUShort.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ForwardDraft) = (
+            FfiConverterString.allocationSize(value.`serverId`) +
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterString.allocationSize(value.`scheme`) +
+            FfiConverterUShort.allocationSize(value.`localPort`) +
+            FfiConverterString.allocationSize(value.`remoteHost`) +
+            FfiConverterUShort.allocationSize(value.`remotePort`) +
+            FfiConverterString.allocationSize(value.`domain`) +
+            FfiConverterString.allocationSize(value.`remoteScheme`) +
+            FfiConverterString.allocationSize(value.`openPath`) +
+            FfiConverterString.allocationSize(value.`note`)
+    )
+
+    override fun write(value: ForwardDraft, buf: ByteBuffer) {
+            FfiConverterString.write(value.`serverId`, buf)
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterString.write(value.`scheme`, buf)
+            FfiConverterUShort.write(value.`localPort`, buf)
+            FfiConverterString.write(value.`remoteHost`, buf)
+            FfiConverterUShort.write(value.`remotePort`, buf)
+            FfiConverterString.write(value.`domain`, buf)
+            FfiConverterString.write(value.`remoteScheme`, buf)
+            FfiConverterString.write(value.`openPath`, buf)
+            FfiConverterString.write(value.`note`, buf)
+    }
+}
+
+
+
+/**
  * 一条 `-L` 转发的启动参数（A0 spike 只支持密码登录）。
  */
 data class ForwardRequest (
@@ -2291,6 +2409,16 @@ data class TunnelInfo (
      * 应用分组名；空串 = 未分组。
      */
     var `group`: kotlin.String
+    , 
+    /**
+     * 访问域名（手机端只作本地 TLS 证书 SAN）。
+     */
+    var `domain`: kotlin.String
+    , 
+    /**
+     * 实际远端协议：`http` / `https`（由配置与 `scheme` 推导，编辑表单回填用）。
+     */
+    var `remoteScheme`: kotlin.String
     
 ){
     
@@ -2324,6 +2452,8 @@ public object FfiConverterTypeTunnelInfo: FfiConverterRustBuffer<TunnelInfo> {
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
         )
     }
 
@@ -2344,7 +2474,9 @@ public object FfiConverterTypeTunnelInfo: FfiConverterRustBuffer<TunnelInfo> {
             FfiConverterString.allocationSize(value.`openPath`) +
             FfiConverterString.allocationSize(value.`note`) +
             FfiConverterString.allocationSize(value.`icon`) +
-            FfiConverterString.allocationSize(value.`group`)
+            FfiConverterString.allocationSize(value.`group`) +
+            FfiConverterString.allocationSize(value.`domain`) +
+            FfiConverterString.allocationSize(value.`remoteScheme`)
     )
 
     override fun write(value: TunnelInfo, buf: ByteBuffer) {
@@ -2365,6 +2497,8 @@ public object FfiConverterTypeTunnelInfo: FfiConverterRustBuffer<TunnelInfo> {
             FfiConverterString.write(value.`note`, buf)
             FfiConverterString.write(value.`icon`, buf)
             FfiConverterString.write(value.`group`, buf)
+            FfiConverterString.write(value.`domain`, buf)
+            FfiConverterString.write(value.`remoteScheme`, buf)
     }
 }
 
@@ -2872,6 +3006,21 @@ public object FfiConverterSequenceTypeTunnelInfo: FfiConverterRustBuffer<List<Tu
     
 
         /**
+         * 在已有服务器下新建一条应用转发；返回核心生成的转发 id。
+         */
+    @Throws(MobileException::class) fun `createForward`(`draft`: ForwardDraft): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(MobileException) { _status ->
+    UniffiLib.uniffi_tl_mobile_fn_func_create_forward(
+    
+        
+        FfiConverterTypeForwardDraft.lower(`draft`),_status)
+}
+    )
+    }
+    
+
+        /**
          * 核心现在用哪个数据目录（界面「导出日志」之类要显示）。
          */
     @Throws(MobileException::class) fun `dataDir`(): kotlin.String {
@@ -2902,6 +3051,20 @@ public object FfiConverterSequenceTypeTunnelInfo: FfiConverterRustBuffer<List<Tu
     
         
         FfiConverterString.lower(`address`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * 本地网关根证书（PEM）。内置浏览器用它校验本地 TLS 终止签出的叶子证书。
+         */
+    @Throws(MobileException::class) fun `gatewayRootPem`(): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(MobileException) { _status ->
+    UniffiLib.uniffi_tl_mobile_fn_func_gateway_root_pem(
+    
+        _status)
 }
     )
     }
@@ -2996,6 +3159,20 @@ public object FfiConverterSequenceTypeTunnelInfo: FfiConverterRustBuffer<List<Tu
 }
     )
     }
+    
+
+        /**
+         * 删除一条应用转发（先停监听再删配置，不动服务器与其它服务）。
+         */
+    @Throws(MobileException::class) fun `removeForward`(`id`: kotlin.String)
+        = 
+    uniffiRustCallWithError(MobileException) { _status ->
+    UniffiLib.uniffi_tl_mobile_fn_func_remove_forward(
+    
+        
+        FfiConverterString.lower(`id`),_status)
+}
+    
     
 
         /**
@@ -3104,6 +3281,21 @@ public object FfiConverterSequenceTypeTunnelInfo: FfiConverterRustBuffer<List<Tu
     
         
         FfiConverterTypeCoreListener.lower(`listener`),_status)
+}
+    
+    
+
+        /**
+         * 编辑一条应用转发（所属服务器不可更换）。
+         */
+    @Throws(MobileException::class) fun `updateForward`(`id`: kotlin.String, `draft`: ForwardDraft)
+        = 
+    uniffiRustCallWithError(MobileException) { _status ->
+    UniffiLib.uniffi_tl_mobile_fn_func_update_forward(
+    
+        
+        FfiConverterString.lower(`id`),
+        FfiConverterTypeForwardDraft.lower(`draft`),_status)
 }
     
     

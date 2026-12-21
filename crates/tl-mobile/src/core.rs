@@ -19,8 +19,8 @@ use tl_protocol::{EndpointKind, RunMode, ServerDto, TunnelState, TunnelView};
 #[cfg(any(target_os = "android", test))]
 use crate::api::KeystoreCipher;
 use crate::api::{
-    AppGroupInfo, BundleAppliedInfo, BundlePreviewInfo, EndpointSwitch, MobileError, ServerInfo,
-    TunnelInfo,
+    AppGroupInfo, BundleAppliedInfo, BundlePreviewInfo, EndpointSwitch, ForwardDraft, MobileError,
+    ServerInfo, TunnelInfo,
 };
 
 /// 整个进程一个核心实例（安卓是单进程，没有第二个消费者）。
@@ -160,6 +160,29 @@ fn to_tunnel_info(view: &TunnelView) -> TunnelInfo {
         note: definition.note.clone(),
         icon: definition.icon.clone(),
         group: definition.group.clone(),
+        domain: definition.domain.clone(),
+        remote_scheme: definition.remote_scheme.clone().unwrap_or_else(|| {
+            if definition.scheme == "https" {
+                "https".to_string()
+            } else {
+                "http".to_string()
+            }
+        }),
+    }
+}
+
+fn to_core_draft(draft: ForwardDraft) -> tl_core::business::mobile_forward::ForwardDraft {
+    tl_core::business::mobile_forward::ForwardDraft {
+        server_id: draft.server_id,
+        name: draft.name,
+        scheme: draft.scheme,
+        local_port: draft.local_port,
+        remote_host: draft.remote_host,
+        remote_port: draft.remote_port,
+        domain: draft.domain,
+        remote_scheme: draft.remote_scheme,
+        open_path: draft.open_path,
+        note: draft.note,
     }
 }
 
@@ -240,6 +263,18 @@ pub fn data_dir() -> Result<String, MobileError> {
     Ok(core()?.data_dir.to_string_lossy().to_string())
 }
 
+/// 本地网关根证书（PEM）。内置浏览器用它校验本地 TLS 终止签出的叶子证书。
+#[uniffi::export]
+pub fn gateway_root_pem() -> Result<String, MobileError> {
+    core()?
+        .services
+        .gateway
+        .root_pem()
+        .map_err(|e| MobileError::Failed {
+            reason: e.to_string(),
+        })
+}
+
 /// 服务器（= 隧道）列表。手机上只读，配置只能从导入通道进来。
 #[uniffi::export]
 pub fn list_servers() -> Result<Vec<ServerInfo>, MobileError> {
@@ -308,6 +343,48 @@ pub fn stop_tunnel(id: String) -> Result<(), MobileError> {
     handle
         .runtime
         .block_on(handle.services.stop_tunnel(&id))
+        .map_err(|e| MobileError::Failed {
+            reason: e.to_string(),
+        })
+}
+
+/// 在已有服务器下新建一条应用转发；返回核心生成的转发 id。
+#[uniffi::export]
+pub fn create_forward(draft: ForwardDraft) -> Result<String, MobileError> {
+    let handle = core()?;
+    tl_core::business::mobile_forward::create(&handle.services, to_core_draft(draft)).map_err(|e| {
+        MobileError::Failed {
+            reason: e.to_string(),
+        }
+    })
+}
+
+/// 编辑一条应用转发（所属服务器不可更换）。
+#[uniffi::export]
+pub fn update_forward(id: String, draft: ForwardDraft) -> Result<(), MobileError> {
+    let handle = core()?;
+    handle
+        .runtime
+        .block_on(tl_core::business::mobile_forward::update(
+            &handle.services,
+            &id,
+            to_core_draft(draft),
+        ))
+        .map_err(|e| MobileError::Failed {
+            reason: e.to_string(),
+        })
+}
+
+/// 删除一条应用转发（先停监听再删配置，不动服务器与其它服务）。
+#[uniffi::export]
+pub fn remove_forward(id: String) -> Result<(), MobileError> {
+    let handle = core()?;
+    handle
+        .runtime
+        .block_on(tl_core::business::mobile_forward::remove(
+            &handle.services,
+            &id,
+        ))
         .map_err(|e| MobileError::Failed {
             reason: e.to_string(),
         })
@@ -671,6 +748,13 @@ mod tests {
 
         init(dir.to_string_lossy().to_string()).expect("init");
 
+        // 本地网关根证书：内置浏览器靠它验本地 TLS 终止的叶子。
+        let root_pem = gateway_root_pem().expect("gateway root pem");
+        assert!(
+            root_pem.contains("BEGIN CERTIFICATE"),
+            "网关根应是 PEM 证书：{root_pem}"
+        );
+
         // 安卓日志装配：核心日志落到 `<data-dir>/logs/core-<今天>.log`（本地日期）。
         // 手机上没有 stdio 接管者，文件是唯一证据链，所以这一条必须在装配时就成立。
         let now = tl_core::foundation::clock::now_local();
@@ -894,6 +978,66 @@ mod tests {
         );
         let missing = remove_server("srv_missing".into()).expect_err("不存在的服务器");
         assert!(matches!(missing, MobileError::Failed { .. }), "{missing}");
+
+        // ── 应用转发增删改（A2.1）：挂到已有服务器，不碰服务器 / 凭据写接口 ──
+        let new_forward = create_forward(ForwardDraft {
+            server_id: "srv_x".into(),
+            name: "手机新建".into(),
+            scheme: "http".into(),
+            local_port: 18080,
+            remote_host: "192.168.1.30".into(),
+            remote_port: 3000,
+            domain: String::new(),
+            remote_scheme: "auto".into(),
+            open_path: "/admin".into(),
+            note: "手机".into(),
+        })
+        .expect("create forward");
+        let created = list_tunnels()
+            .expect("tunnels")
+            .into_iter()
+            .find(|t| t.id == new_forward)
+            .expect("new forward in list");
+        assert_eq!(created.name, "手机新建");
+        assert_eq!(created.local_port, 18080);
+        assert_eq!(created.remote_scheme, "http");
+        assert!(created.in_app, "手机新建的应用转发固定出现在应用页");
+
+        update_forward(
+            new_forward.clone(),
+            ForwardDraft {
+                server_id: "srv_x".into(),
+                name: "手机改".into(),
+                scheme: "https".into(),
+                local_port: 18443,
+                remote_host: "192.168.1.30".into(),
+                remote_port: 443,
+                domain: "Home.Example.com".into(),
+                remote_scheme: "http".into(),
+                open_path: "/".into(),
+                note: "改过".into(),
+            },
+        )
+        .expect("update forward");
+        let edited = list_tunnels()
+            .expect("tunnels")
+            .into_iter()
+            .find(|t| t.id == new_forward)
+            .expect("edited forward in list");
+        assert_eq!(edited.name, "手机改");
+        assert_eq!(edited.scheme, "https");
+        assert_eq!(edited.remote_scheme, "http");
+        assert_eq!(edited.domain, "home.example.com");
+        assert_eq!(edited.local_port, 18443);
+
+        remove_forward(new_forward.clone()).expect("remove forward");
+        assert!(
+            !list_tunnels()
+                .expect("tunnels")
+                .iter()
+                .any(|t| t.id == new_forward),
+            "删除后不应再出现在列表"
+        );
 
         // 启动恢复：没有启用的会话时不碰网络，直接返回。
         startup_restore().expect("startup restore");

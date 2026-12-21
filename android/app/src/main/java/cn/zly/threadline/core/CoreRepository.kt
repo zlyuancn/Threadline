@@ -16,12 +16,16 @@ import uniffi.tl_mobile.BundleAppliedInfo
 import uniffi.tl_mobile.BundlePreviewInfo
 import uniffi.tl_mobile.CoreListener
 import uniffi.tl_mobile.EndpointSwitch
+import uniffi.tl_mobile.ForwardDraft
 import uniffi.tl_mobile.ServerInfo
 import uniffi.tl_mobile.TunnelInfo
+import uniffi.tl_mobile.createForward as coreCreateForward
 import uniffi.tl_mobile.dataDir
+import uniffi.tl_mobile.gatewayRootPem as coreGatewayRootPem
 import uniffi.tl_mobile.listAppGroups
 import uniffi.tl_mobile.listServers
 import uniffi.tl_mobile.listTunnels
+import uniffi.tl_mobile.removeForward as coreRemoveForward
 import uniffi.tl_mobile.removeServer as coreRemoveServer
 import uniffi.tl_mobile.setEndpointMode
 import uniffi.tl_mobile.setServerEnabled
@@ -29,6 +33,7 @@ import uniffi.tl_mobile.startTunnel
 import uniffi.tl_mobile.startupRestore
 import uniffi.tl_mobile.stopTunnel
 import uniffi.tl_mobile.subscribe
+import uniffi.tl_mobile.updateForward as coreUpdateForward
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** 网络位置：手机本地偏好（核心只在内存里记着，不落盘）。 */
@@ -93,6 +98,9 @@ object CoreRepository {
         val mode = EndpointMode.fromWire(prefs?.getString(KEY_ENDPOINT_MODE, null))
         _state.update { it.copy(endpointMode = mode) }
     }
+
+    /** 本地网关根证书（PEM）；核心未就绪或 CA 不可用时返回 null。 */
+    fun gatewayRootPem(): String? = runCatching { coreGatewayRootPem() }.getOrNull()
 
     /**
      * 起核心并订阅状态。**幂等**：重复调用只做一次；失败会把闸门放回去，允许下次重试
@@ -340,7 +348,7 @@ object CoreRepository {
     /**
      * 解除导入：删掉一台服务器，连同它名下的服务与只被它引用的本地凭据。
      *
-     * 手机上没有编辑入口，导错了只能从这里删；删除不可撤销（二次确认在界面层）。
+     * 删除不可撤销（二次确认在界面层）。
      */
     fun removeServer(serverId: String) {
         scope.launch {
@@ -353,6 +361,43 @@ object CoreRepository {
                 _state.update { it.copy(error = describe(e)) }
                 runCatching { refreshNow() }
             }
+        }
+    }
+
+    /** 在已有服务器下新建一条应用转发；失败把核心原文抛给表单展示。 */
+    suspend fun createForward(draft: ForwardDraft): String = withContext(Dispatchers.IO) {
+        try {
+            coreCreateForward(draft).also { id ->
+                TlLog.i(TAG, "新建应用转发：${draft.name}（$id）")
+                refreshNow()
+            }
+        } catch (e: Throwable) {
+            TlLog.w(TAG, "新建应用转发失败：${draft.name}（${describe(e)}）")
+            throw e
+        }
+    }
+
+    /** 编辑一条应用转发；核心会按配置变化停掉在跑监听并回到 stopped。 */
+    suspend fun updateForward(id: String, draft: ForwardDraft) = withContext(Dispatchers.IO) {
+        try {
+            coreUpdateForward(id, draft)
+            TlLog.i(TAG, "更新应用转发：${draft.name}（$id）")
+            refreshNow()
+        } catch (e: Throwable) {
+            TlLog.w(TAG, "更新应用转发失败：$id（${describe(e)}）")
+            throw e
+        }
+    }
+
+    /** 删除一条应用转发（不动服务器与其它服务）。 */
+    suspend fun removeForward(id: String) = withContext(Dispatchers.IO) {
+        try {
+            coreRemoveForward(id)
+            TlLog.i(TAG, "删除应用转发：$id")
+            refreshNow()
+        } catch (e: Throwable) {
+            TlLog.w(TAG, "删除应用转发失败：$id（${describe(e)}）")
+            throw e
         }
     }
 

@@ -1,5 +1,6 @@
 package cn.zly.threadline.ui.browser
 
+import android.net.Uri
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -46,6 +47,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import cn.zly.threadline.core.CoreRepository
 import cn.zly.threadline.ui.theme.TlColors
 import uniffi.tl_mobile.TunnelInfo
 
@@ -70,6 +72,8 @@ fun BrowserScreen(tunnel: TunnelInfo, onClose: () -> Unit) {
 
     var webView by remember { mutableStateOf<WebView?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    val rootPem = remember { CoreRepository.gatewayRootPem() }
+    val trust = remember(rootPem) { LocalTlsTrust.fromPem(rootPem) }
 
     BackHandler {
         val view = webView
@@ -162,8 +166,21 @@ fun BrowserScreen(tunnel: TunnelInfo, onClose: () -> Unit) {
                                 handler: SslErrorHandler?,
                                 err: android.net.http.SslError?,
                             ) {
+                                @Suppress("DEPRECATION")
+                                val leaf = err?.certificate?.x509Certificate
+                                val host = view?.url?.let { Uri.parse(it).host }
+                                    ?: Uri.parse(url).host
+                                    ?: ""
+                                if (trust != null && err != null &&
+                                    trust.shouldProceed(host, err.primaryError, leaf)
+                                ) {
+                                    // 本地 TLS 终止：叶子确由本机网关根签发且 SAN 含这个回环地址。
+                                    handler?.proceed()
+                                    return
+                                }
                                 handler?.cancel()
-                                error = "HTTPS 证书校验失败（手机端暂不支持自签证书）"
+                                error = "HTTPS 证书校验失败：证书不受信任。手机端只放行本机网关签发的证书；" +
+                                    "远端自签证书的透传模式不支持，请改用 http 入口或本地 TLS 终止。"
                             }
                         }
                         loadUrl(url)

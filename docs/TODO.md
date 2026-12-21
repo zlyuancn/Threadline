@@ -8,7 +8,7 @@
 | 批次 | 状态 | 详情 |
 |---|---|---|
 | B7 收口（环境验证 + 安装实装） | 🚧 进行中 | `docs/TESTPLAN.md` |
-| 安卓端 A0–A5（`-L` + 内置浏览器） | 🚧 A0 已完成（2026-11-21 真机通过）；**A1 文件导入 / 日志 / 界面骨架真机通过（2026-12-18）；A2 / A3 / A4 / A5 代码侧同日全部落地（解除导入、重启恢复、内置浏览器 + 回环别名 + 明文白名单、通知摘要 / 停止全部 / 电池优化引导、R7 机检 / verify 增 NDK+Gradle / debug 文件挪出 release）；A-05 / A-10 / A-13 / A-14 / A-15 / A-16 / A-17 / A-32…A-39 与 A0 飞行模式恢复真机同日通过；剩通知「停止全部」按钮点击（用户说不管）与发布；下一项功能：HTTPS 本地 TLS 终止（2026-12-18 拍板）；另有待办 A2.1 手机端添加应用转发（不支持添加 SSH 隧道）、手机端域名访问（C 档 DNS，不 root）** | `docs/plans/2026-11-19-android-client-design.md`、`docs/plans/2026-11-19-android-client-plan.md` |
+| 安卓端 A0–A5（`-L` + 内置浏览器） | 🚧 A0 已完成（2026-11-21 真机通过）；**A1 文件导入 / 日志 / 界面骨架真机通过（2026-12-18）；A2 / A3 / A4 / A5 代码侧同日全部落地（解除导入、重启恢复、内置浏览器 + 回环别名 + 明文白名单、通知摘要 / 停止全部 / 电池优化引导、R7 机检 / verify 增 NDK+Gradle / debug 文件挪出 release）；A-05 / A-10 / A-13 / A-14 / A-15 / A-16 / A-17 / A-32…A-39 与 A0 飞行模式恢复真机同日通过；2026-12-21 代码侧再落两项：HTTPS 本地 TLS 终止 + 设置页安装根证书引导、A2.1 手机端添加应用转发（增删改）；同日真机点检 A-49 / A-50 / A-51 通过（A-51 揪出并修复「编辑运行中转发后点磁贴无法重连」）；A-52 发现 Android 11+ 禁止应用调起 CA 安装，已改为导出根到「下载」+ 设置手动安装引导并真机复验通过（Chrome 装根后正常加载、受信任凭据出现 `Threadline Local Gateway Root`、重复点击只保留一份文件）；手机端域名访问（C 档 DNS）同日拍板放弃（决策 0006）；通知「停止全部」改为标准 MediaStyle 紧凑按钮已真机通过（折叠态直接显示电源按钮，用户点击实测停会话、摘要变 0 / 31；HyperOS 会统一着色，红色不可指定）；剩 Android 发版** | `docs/plans/2026-11-19-android-client-design.md`、`docs/plans/2026-11-19-android-client-plan.md` |
 | 服务器管理 P2 · 终端 | 🚧 代码侧完成（2026-11-19），真机待验 | `docs/plans/2026-11-19-server-terminal-design.md`、`docs/plans/2026-11-19-server-terminal-plan.md` |
 
 代码侧 B0–B6 已全部完成（见 `DONE.md`）。剩下的都是**只能在真机上做**的验证。
@@ -19,34 +19,28 @@
 
 > 用户明确「下一次要做的功能就是这个」，排在发版与其余事项之前，属 A3 内置浏览器补全。
 
-- [ ] **安卓端 HTTPS 本地 TLS 终止（下一项功能，已拍板）**
-  - **现状**：手机端 `mobile_import::create_forward` 对 `mobile=true` 把 `domain` 置空，`entry_mode()` 恒为 `Plain`；
-    `BrowserUrl.entryUrl` 只放行 `scheme=http`，`https` 入口返回「HTTPS 入口需要本地 TLS 终止，手机端暂不支持；请改用 http 入口」；
-    `network_security_config.xml` 只放行 `127.0.0.x` 明文，APK 内没有信任根。
-  - **影响**：桌面端 `scheme=https` 的 `in_app` 服务（远端 http 的「本地 TLS 终止」② 与远端 https 的「透传」③）在手机应用页点不开；
-    `http` 入口与 `tcp/ssh/rdp` 转发不受影响。设计首发边界里「远端 https + 公网可信证书透传」仍不支持（证书 SAN 不含 `127.0.0.x`，文档写明）。
-  - **目标（按设计 2026-11-19 §HTTPS 三格）**：远端 https、自签/内网 CA → 核心用自带根签叶子做本地 TLS 终止，
-    WebView 通过 `network_security_config` 信任这张根，入口为 `https://127.0.0.x:port`。
-  - **已有基础**：手机核心侧 `Services::new` 已 `GatewayCa::load_or_create(data_dir/gateway-ca)`（真机 `files/core/gateway-ca` 已生成）；
-    `tunnel_runner::build_entry_tls` / `entry_mode` 已有 TLS 终止/透传判定；缺的是手机端导入保留/派生域名（证书 SAN 与入口判定）、
-    APK 打包信任根并在 `network_security_config` 配置、`BrowserUrl`/`BrowserScreen` 放行 `https`。
-  - **验收**：新增单测 + TESTPLAN 真机项（https 入口 `in_app` 服务经本地 TLS 终止在 WebView 打开不报证书错；http 入口与 `.2`/`.3` cookie 隔离不回归）。
+- [x] **安卓端 HTTPS 本地 TLS 终止（2026-12-21 真机点检 A-49 / A-50 通过）**
+  - **现状（已修）**：手机端导入改为保留 `domain`（作本地叶子证书 SAN）、不再分配 `domain_host`（`TunnelStore::create_mobile`，入口仍走 `local_host` 回环别名）；
+    本地网关根是核心运行时生成（Keystore 封存），无法静态打包进 `network_security_config`，改为门面导出 `gatewayRootPem`，
+    内置浏览器在 `onReceivedSslError` 用 `LocalTlsTrust` 验链与 SAN 后仅对「回环入口 + `SSL_UNTRUSTED` + 叶子由本机根签发」`proceed`；
+    `BrowserUrl` 放行 `https://127.0.0.x:port`。入口模式判定沿用核心 `entry_mode`（`scheme=https` + `remote_scheme=http` + 域名 → `Terminate`），
+    终止引擎复用 `build_entry_tls`；`tcp/rdp/ssh` 与 `http` 入口不变。
+  - **仍未支持**：`③ https→https` 透传或任何非本机网关根签发的证书（含公网可信证书，SAN 不含 `127.0.0.x`）——WebView 会拒绝并显示可读原因（A-50）。
+  - **验收**：单测已新增（核心 `mobile_import` 2 项 + 模型 1 项 + 运行器 1 项；Kotlin `BrowserUrlTest` 3 项、`LocalTlsTrustTest` 6 项）；
+    真机项见 `docs/TESTPLAN.md` A-49 / A-50（2026-12-21 真机通过：`https终止` 的 `127.0.0.2:18091` 在 WebView 正常显示「服务A」+ WebSocket 收到 hello，无证书错；`https透传` 显示可读「HTTPS 证书校验失败：证书不受信任…」不白屏）。
+  - **影响**：存量手机端已导入的服务 `domain` 为空，需重新导入配置包才会获得本地 TLS 终止能力。
 
-### 排队待办（2026-12-18 立项）：手机端域名访问（C 档 DNS，不 root）
+### ~~排队待办：手机端域名访问（C 档 DNS，不 root）~~（2026-12-21 拍板放弃）
 
-> 用户要求加入待办；顺序排在 HTTPS 本地 TLS 终止之后。设计文档已有「C 档（DNS 劫持）后续接入点」一节（`docs/plans/2026-11-19-android-client-design.md` §C 档），本项把它转为正式待办。
-> 背景：手机端没有 root，改不了 hosts，也没有域名数据（`mobile_import` 导入时把 `domain` 置空），所以手机 Chrome 目前只能用 `127.0.0.x:port`，打不开 `ha.zly.m` 这类域名。
-
-- [ ] **手机端域名访问（C 档 DNS：VpnService + 核心 DNS 应答 + 用户装根引导，绝不 root）**
-  - **前提**：依赖已拍板的「安卓端 HTTPS 本地 TLS 终止」——远端 https 的服务本地 443 做 TLS 终止（叶子 SAN 带域名）→ `https://ha.zly.m` 直达；远端 http 的服务本地 80 → `http://deva.zly.m` 直达，不用带端口。
-  - **方案（全程无 root）**：
-    1. **VpnService 只做 DNS 隧道**：只把发往虚拟 DNS 地址（如 `10.255.255.1`）的 UDP 53 路由进 TUN，其它流量不走 VPN；托管域名直接应答成该转发分配到的 `127.0.0.x`，未托管域名用底层网络原样转发给原 DNS。首次弹系统「连接请求」授权框。
-    2. **核心加 DNS 应答器**：域名 → `127.0.0.x`（数据来自现有 `domain` / `domain_host` 字段，核心不依赖 Android）。
-    3. **导入保留域名**：`mobile_import::create_forward` 对 `mobile=true` 不再把 `domain` 置空，需与回环别名分配、`BrowserUrl`、明文/证书白名单协同。
-    4. **证书信任（无 root）**：内置 WebView 用 `network_security_config` 信任 APK 内置根（不装根也能用）；Chrome 走系统用户 CA——应用调 `Keychain.createInstallIntent()` 弹系统安装证书界面（CA 证书），用户确认一次即可，或引导到 设置 → 加密与凭据 → 安装证书 → CA 证书。清 App 数据会重建根，需重装一次。
-  - **边界修订（待拍板确认）**：放宽 B 档「不做装根」——改为「用户主动要用域名时引导安装用户 CA，不静默装」；C 档 DNS 由后续接入点转为正式待办。
-  - **限制与提示**：同一时间只能有一个 VPN（与 Clash 等互斥，需检测提示）；需关闭「私人 DNS」与 Chrome「安全 DNS（DoH）」，App 只检测与提示；部分第三方 App 默认不信用户 CA（已知限制）；HyperOS/MIUI 后台与 VPN 权限需真机验证。
-  - **验收**：核心 DNS 单测 + 导入保留域名单测 + 真机项（Chrome 打开 `https://ha.zly.m` 与 `http://deva.zly.m` 不报证书/DNS 错；未托管域名解析正常；关私人 DNS / DoH 提示；`.2`/`.3` cookie 隔离与 `127.0.0.x` 入口不回归）。
+> 用户 2026-12-21 明确「还是放弃域名吧」。理由：Android 普通应用不能绑定 80/443，原方案「本地 443/80 终止 → 域名不带端口直达」不可行；
+> 免端口需 VPN TUN 内自建用户态 TCP 转发，工作量与风险不成比例。记录见 `docs/decisions/0006-mobile-drop-domain-access.md`。
+> 同次拍板**放宽「不做装根」边界**：允许在设置页引导用户主动安装本机网关根（系统界面确认、不静默安装），供 Chrome 等第三方 App 访问
+> `https://127.0.0.x` 转发；已落地为设置页「HTTPS 转发证书（按需）→ 安装本地根证书」（`MainActivity`）。
+> **2026-12-21 真机发现**：Android 11+（实测 Android 17）已禁止 `KeyChain.createInstallIntent()` 安装 CA，只弹无安装按钮的「必须在设置中安装」提示；
+> 已改为导出根 PEM 到系统「下载/`threadline-root-ca.crt`」（重复点击清理旧导出只留一份）并弹系统设置步骤引导（Android 10 及以下保留系统确认弹窗），
+> 验收 `TESTPLAN.md` A-52 **2026-12-21 真机通过**（用户在系统设置手动装根后「受信任的凭据 → 用户」出现 `Threadline Local Gateway Root`，
+> Chrome 打开 `https://127.0.0.2:18091` 由装根前「您的连接不是私密连接」变为正常显示服务A + WebSocket）。
+> 手机端入口仍只用 `127.0.0.x:port`；域名继续作为本地 TLS 叶子证书 SAN 保留。
 
 ### 安卓端（2026-11-19 立项；A0 构建侧已通，真机项待验证）
 
@@ -153,28 +147,36 @@ C 档（DNS 劫持）留后续。技术栈：Kotlin + Compose + Rust 共享核�
 - [x] **进程重启后已启用会话自动恢复（A2/A4，2026-12-18 真机通过）**：`am force-stop` 杀进程再启动 → 日志
   `核心已启动（安卓）` → `建立 SSH 会话` → `启动转发` 3 条 → `启动恢复完成 failures=0` → 全部 `running`；
   通知恢复 `3 / 3`，`nc 127.0.0.2:18081` 取到 HTTP 200（TESTPLAN A-14）。
-- [ ] **A2.1 手机端添加应用转发（端口转发；不支持添加 SSH 隧道）**（2026-12-18 用户提出，待设计拍板）
-  - **需求**：手机端要能自己新建应用转发（端口转发，即绑定到已有服务器的 `in_app` / 本地端口转发服务），
-    但**不支持在手机上添加服务器 / SSH 隧道**——隧道仍只能在桌面端建好，经导入 / 扫码带到手机。
-  - **现状约束**：`tl-mobile` 门面目前**不导出任何 `create_*` / `patch_*`**（A1.2「手机只消费」），
-    `tl-core` 的 `interface` 在安卓构建下被 `#[cfg(not(target_os = "android"))]` 摘掉；界面只有列表 / 启停 / 解除导入，
-    没有新建入口；`docs/TESTPLAN.md` M-06 与设计文档「手机只消费，不配置」需随本项修订。
-  - **方向（待设计）**：`tl-mobile` 新增最小写接口（只建 / 改应用转发，挂到已有服务器，不暴露服务器 / 凭据写接口），
-    复用 `tl-core` 的转发校验与端口冲突检查（含手机端回环别名分配）；应用页 / 隧道页加入口与表单；
-    补单测 + TESTPLAN 真机项（新建后立即可达、重启后保留、与导入配置不冲突），同步更新 M-06 与设计文档。
+- [x] **A2.1 手机端添加应用转发（端口转发；不支持添加 SSH 隧道）（2026-12-21 代码侧完成 + 真机 A-51 通过）**
+  - **需求**：手机端要能自己新建 / 编辑 / 删除应用转发（绑定到已有服务器的 `in_app` 本地端口转发服务），
+    但**不支持在手机上添加服务器 / SSH 隧道**——服务器与凭据仍只能经导入 / 扫码带到手机。
+  - **设计**：`docs/plans/2026-12-21-mobile-add-forward-design.md`（按推荐项实施：https 缺域名界面必填、增删改一次做全、精简字段集）。
+  - **已落地**：
+    - 模型 `TunnelStore::create_mobile` / `patch_mobile`（不分配 `domain_host`；`domain` 保留作 TLS SAN；回环别名由核心分配）；
+    - 业务 `business/mobile_forward.rs`：`ForwardDraft` + `create` / `update`（拒换服务器；async：编辑运行中的转发先 `runner.stop`，失败按旧配置恢复）/ `remove`（复用 `remove_tunnel`），6 项单测；
+    - 门面 `create_forward` / `update_forward` / `remove_forward` + `ForwardDraft`；`TunnelInfo` 补 `domain` / `remote_scheme`；
+      绑定已重新生成，facade 测试覆盖增改删流程；
+    - Kotlin：`ForwardRules`（纯规则，5 项单测）+ `ForwardFormScreen`（新建 / 编辑；https 显示远端协议与域名，缺域名界面拦下；
+      失败显示核心原文不关表单）；应用页右上角「+」+ 隧道页卡「添加应用转发」+ 服务行「编辑 / 删除」（删除二次确认）；
+      编辑保存后提示「已保存，点磁贴重新连接」；
+    - 门禁：`scripts/verify.ps1` 新增 `facade export surface (M-06)` 精确白名单断言；`TESTPLAN.md` M-06 改写、新增 A-51。
+  - **真机发现并修复**：编辑运行中的转发后点磁贴无法打开（`update` 绕过 runner 只改模型，`tasks` 残留旧监听导致 `start()` 幂等短路；最后弹旧 `lastError`）。改为经 runner 先停再改，新增核心回归单测「update_while_running_stops_old_listener_and_can_restart_on_new_port」；重装真机复验编辑保存 → 点磁贴按新端口（18095）打开正常。
+  - **未改**：导入确认页未加「手工条目会被包内列表替换」文案提示（替换语义本身不变）；需要的话另开小项。
+  - **真机项**：`TESTPLAN.md` A-51（新建可达 / 重启保留 / https 本地终止 / 重复与冲突原文 / 编辑重连 / 删除只删一条已真机通过；重新导入覆盖由核心 `mobile_import` 单测覆盖）。
 - [ ] A3 浏览器入口（**2026-12-18 代码侧完成**）：`ui/browser/BrowserScreen.kt` 单页单实例 WebView（JS / DOM storage / 无手势媒体、
   不做请求代理、地址栏只读 + 刷新、返回先 `goBack`、失败显示原因、离开暂停并销毁）；`CoreRepository.ensureRunning`
   点磁贴自动开会话 / 起服务并等 `running`；`mobile_import::apply_with(mobile=true)` 给 `in_app` 服务分配独立
   `127.0.0.x`（池满报错不回落 `.1`）、非 `in_app` 仍 `.1`、手机端丢掉域名入口；`network_security_config`
-  逐条列出 `127.0.0.1`–`127.0.0.254`；`BrowserUrl` 纯件 + JVM 单测。HTTPS 本地 TLS 终止未做（https 入口显示明确原因）。
+  逐条列出 `127.0.0.1`–`127.0.0.254`；`BrowserUrl` 纯件 + JVM 单测。HTTPS 本地 TLS 终止 2026-12-21 代码侧已补（见上「安卓端 HTTPS 本地 TLS 终止」）。
   A-15 / A-16 已于 2026-12-18 真机通过（点磁贴自动拉起 + 内置浏览器链接/WebSocket/刷新/返回/失败重试、
   两条面板 `127.0.0.2` / `.3` cookie 隔离；非 `in_app` + 域名包真机复验：服务D 落盘 `127.0.0.1:18084`、
   `domain`/`domain_host` 均为空）。
-- [ ] A4 前台服务（**2026-12-18 代码侧完成**）：通知实时摘要「正在运行 N / M 条服务」+「停止全部」动作
-  （`CoreRepository.stopAll`）；设置页电池优化引导（不静默申请、回前台自动刷新状态）；≥3 条服务连续失败时
-  隧道页顶部提示后台限制并带最近原因；日志导出 2026-11-24 已落地。A-17 与 A-14 已于 2026-12-18 真机通过；
-  剩通知动作「停止全部」的按钮点击留人工（MIUI 折叠通知无法展开 / `input` 被拦，逻辑与已验会话关闭路径一致；
-  2026-12-18 用户明确「别管他」，不再验证）。
+- [x] A4 前台服务（**2026-12-18 代码侧完成；2026-12-21 A-17 动作点击通过**）：通知实时摘要「正在运行 N / M 条服务」
+  + 折叠态紧凑「停止全部」按钮（`CoreService` 标准 `Notification.MediaStyle().setShowActionsInCompactView(0)`，
+  action → `CoreRepository.stopAll`；渠道 `threadline.core.v2` DEFAULT 静音并清理旧 LOW 渠道；用户点击实测日志
+  `通知栏停止全部：停了 1 个会话`、摘要变 0 / 31；HyperOS 折叠态直接可见，按钮图标由系统着色、无法指定红色）；
+  设置页电池优化引导（不静默申请、回前台自动刷新状态）；≥3 条服务连续失败时隧道页顶部提示后台限制并带最近原因；
+  日志导出 2026-11-24 已落地。A-14 / A-17 已于 2026-12-18 真机通过；明细见 `DONE.md`。
 - [x] **后台保活引导（2026-12-18 完成，A-48）**：设置页「后台保活」改为分步清单（电池优化自动检测；
   小米/红米加省电策略「无限制」、允许自启动，带直达按钮与手动确认勾选、文案标「待确认/已确认」并注明无查询接口，
   SharedPreferences 持久化；最近任务上锁只作建议提示不计进度），未完成时应用页 / 隧道页顶部显示提醒横幅，
@@ -508,7 +510,15 @@ C 档（DNS 劫持）留后续。技术栈：Kotlin + Compose + Rust 共享核�
   不碰用户配置、App 开着也能跑）——`smoke-wake.ps1` 已随两进程改造删除。
   **界面点检未做**：桌面日志页只剩 4 件系统集成层小事要人点（TESTPLAN 第十二节末段）——
   核心/助手两侧的规则已由单测与冒烟覆盖，不用重跑。
-  安卓侧（2026-12-18 重测，已进门禁）：Kotlin JVM 单测 **14 项**（日志纯件 12 + 浏览器地址 2）、
+  安卓侧（2026-12-18 重测，已进门禁）：Kotlin JVM 单测原 14 项（日志纯件 12 + 浏览器地址 2）；
+  **2026-12-21 安卓代码侧两项**（HTTPS 本地 TLS 终止 + A2.1 应用转发增删改）：core **356**（HTTPS 4 项 + A2.1 7 项：
+  `mobile_forward` 6 + `patch_mobile` 1）、mobile 4（门面测试内加网关根断言与增改删流程）、
+  Kotlin JVM 单测 **38 项**（LogFiles 12 + BrowserUrl 3 + LocalTlsTrust 6 + ForwardRules 5 + RootCaRules 6 + KeepAlive 6）；
+  `cargo fmt --check` / `clippy -D warnings` / `cargo test --workspace` 全绿、
+  `msocheck --selftest` 51 项与架构检查通过、`cargo ndk -t arm64-v8a` 交叉编译通过、
+  `gradlew :app:testDebugUnitTest` 通过、`assembleDebug` 通过；`scripts/verify.ps1` 新增 `facade export surface (M-06)` 步，
+  完整 verify 仍因桌面 `Threadline.exe` 在运行在 agent 侧前中止（其余步骤逐项跑过）。
+  （历史 2026-12-18 记录：`gradlew :app:testDebugUnitTest` 14 项、
   `cargo ndk -t arm64-v8a` 交叉编译、`assembleDebug` / `assembleRelease`（后者用 debug keystore 签名，产物
   `tmp/data/apk/Threadline-release.apk`）通过，release 合并清单实测无 debug 组件；arm64 `libtl_mobile.so`
   约 **10.39 MiB**（核心日志装配真正链接了 `tracing-subscriber` 的 fmt；改用 `LevelFilter` 替 `EnvFilter`
@@ -521,11 +531,17 @@ C 档（DNS 劫持）留后续。技术栈：Kotlin + Compose + Rust 共享核�
   A-48 保活引导通过；桌面 G-01 / G-02 / G-03 / G-04 / G-08 通过。
 - **未做**：断线恢复与 keepalive 失效（T-06/T-09）、UAC 自启实测、零登录会话实测、卸载残留检查、
   本机程序接域名的真机链路；日志页 L-09/L-10、终端 U-42…U-44、桌面 G-09 等人工项。
-- **下一步**：手机端现有三件待办（均在「待办」区）：① **安卓端 HTTPS 本地 TLS 终止**（已拍板下一项功能，
-  等用户发话开始）；② A2.1 手机端添加应用转发（端口转发，不支持添加 SSH 隧道，待设计拍板）；
-  ③ 手机端域名访问（C 档 DNS：VpnService + 核心 DNS 应答 + 用户装根引导，绝不 root，排在 ① 之后、依赖 ①）。
-  Android 发版未定（0.1.5 仅本机签名安装，未发布）；A-17 通知「停止全部」按钮点击用户明确不再验证
-  （`CoreService` 的试探性 `BigTextStyle` 保留待定）。
+  - **下一步**：2026-12-21 真机点检：A-49 / A-50 / A-51 / **A-52 全部通过**（A-51 修复编辑后无法重连的 bug 并加回归单测；A-52 改为导出根证书到下载 + 设置手动安装引导，用户装根后 Chrome 正常打开、受信任凭据出现该根，并修复重复导出产生 `(1)` 副本）；同日通知栏「停止全部」改为标准 `MediaStyle` 紧凑按钮
+    （`setShowActionsInCompactView(0)`，折叠态直接显示电源图标按钮，`uiautomator` 节点 `action0` / `content-desc=停止全部`），
+    用户 22:18 点击实测日志 `通知栏停止全部：停了 1 个会话`、摘要变「正在运行 0 / 31 条服务」；**A-17 动作点击通过**，
+    `gradlew :app:testDebugUnitTest :app:assembleDebug` 通过。**剩余真机 / 人工项：仅 Android 发版**。
+    ① 安卓端 HTTPS 本地 TLS 终止通过；② A2.1 应用转发通过；③ 设置页装根引导通过；④ 手机端域名访问（C 档 DNS）2026-12-21 用户拍板**放弃**（决策 `0006-mobile-drop-domain-access.md`）。
+  提交：以上全部改动 2026-12-21 收尾已按用户指示提交并推送 `github/main`。
+  Android 发版未定（0.1.5 仅本机签名安装，未发布）。
+  通知实现注意（2026-12-21）：HyperOS 会把带自定义 `contentView` 的通知折叠进「更多通知」且 Android 17 SystemUI
+  校验自定义视图需含 `notification_main_column`（否则丢弃），不要回头改自定义布局；紧凑按钮图标由系统统一着色，
+  矢量填充色与 `Notification.Builder.setColor` 均不生效（实测白 / 红 `<path>` 与红色 `color` 渲染同为系统浅蓝紫），
+  保留红色矢量只为不强制着色的 ROM。
   spike 的裸表单（`SpikeActivity` / `WebSpikeActivity`）只是验证工具，不得当作产品界面依据。
   桌面侧并行先解决"安全软件白名单"（否则面板无法连外部 SSH），其余按「待办」逐条验证。
 - **可观测性 / 日志（2026-11-24 五项全部落地）**：① 核心日志落盘——自写

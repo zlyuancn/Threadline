@@ -1078,6 +1078,30 @@ mod tests {
         assert!(!Arc::ptr_eq(&a1, &b), "不同服务器不能互相堵住");
     }
 
+    /// 手机端导入的 https 转发：域名只作 SAN、`domain_host` 为空，入口 TLS 仍按 `local_host` 构造。
+    #[test]
+    fn entry_tls_uses_local_host_when_domain_host_is_empty() {
+        use tl_protocol::TunnelDto;
+
+        let dir = std::env::temp_dir().join(format!(
+            "threadline-runner-tls-{}-{}",
+            std::process::id(),
+            "mobile"
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let gateway = Arc::new(GatewayCa::load_or_create(&dir).expect("ca"));
+        let dto: TunnelDto = serde_json::from_str(
+            r#"{"id":"t","name":"面板","server_id":"s","local_host":"127.0.0.7","local_port":8443,
+                "remote_host":"127.0.0.1","remote_port":8080,"auto_start":false,
+                "scheme":"https","remote_scheme":"http","domain":"home.example.com"}"#,
+        )
+        .expect("parse mobile dto");
+        assert!(dto.domain_host.is_empty());
+        let acceptor = build_entry_tls(Some(&gateway), &dto).expect("build entry tls");
+        assert!(acceptor.is_some(), "手机端 https 入口应走本地 TLS 终止");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn only_auto_start_forwards_that_are_down_get_resumed() {
         use tl_protocol::{TunnelDto, TunnelState, TunnelStatus, TunnelView};

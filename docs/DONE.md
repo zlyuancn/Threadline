@@ -2,6 +2,15 @@
 
 > 只增不改。收口时从 `TODO.md` 整条搬入，带完成日期、门禁结果与详情指针。
 
+## 2026-12-21 安卓通知栏折叠态「停止全部」紧凑按钮（A-17 点击通过）
+
+- **背景**：A-17 通知摘要与动作早先已通过，但 HyperOS 折叠态不显示 `addAction` 按钮，真机点击验证一直未做；用户要求「在通知栏增加停止按钮」。
+- **排查结论**（反编译 `MiuiSystemUI.apk` + 真机实验）：① MIUI 折叠逻辑 `FoldCoordinator` / `MiuiBaseNotifUtil.generateInnerNotifBean` 对 `notification.contentView != null` 的通知走 `canCustomFold` 折叠进「更多通知」；② Android 17 SystemUI `NotificationRowContentBinderImpl.validateView` 对 `containsCustomViews()` 通知要求视图树含 `notification_main_column`（框架 `0x0102047b` 或 SystemUI `0x7f0b086e`），否则 `Log.e("NotificationService", "R.id.notification_main_column view should not be null!")` 并抛异常丢弃通知；③ 自定义布局（含 `--stable-ids` 固定 id、运行时 `setInt(..., "setId", ...)`）仍会被折叠或重新填充时报错，放弃该路线并删除实验文件（`layout/notification_core.xml`、`drawable/notification_stop_bg.xml`、`stable-ids.txt`、`build.gradle.kts` 的 `androidResources`）。
+- **最终实现**（`android/app/src/main/java/cn/zly/threadline/core/CoreService.kt`）：改用标准 `Notification.Builder` + `Notification.MediaStyle().setShowActionsInCompactView(0)`，`addAction` 配 `Icon.createWithResource(this, R.drawable.ic_notification_stop)`（电源图标）→ `PendingIntent.getService` 进 `ACTION_STOP_ALL`；`setCategory(CATEGORY_SERVICE)`、`setOngoing(true)`、`setOnlyAlertOnce(true)`、标题 `Threadline` + 摘要「正在运行 N / M 条服务」；渠道换 `threadline.core.v2`（`IMPORTANCE_DEFAULT`、静音、不震动、无角标）并删除旧 `threadline.core`（LOW 渠道无法由应用提升重要性）。
+- **真机验证**（Redmi K80 Ultra / Android 17 / HyperOS）：`uiautomator` 读到卡片内可点击节点 `resource-id=android:id/action0`、`content-desc=停止全部`；截图确认折叠态卡片右侧直接显示电源按钮、未被收进「更多通知」；用户 22:18 点击后核心日志 `通知栏停止全部：停了 1 个会话`，通知摘要变「正在运行 0 / 31 条服务」；点击 PendingIntent 到 `stopAll` 全链路通过。
+- **图标颜色限制**：HyperOS 统一给紧凑操作按钮着色，白填 `#FFFFFFFF`、红填 `#FFF44336`、额外 `.setColor(0xFFE53935)`（dumpsys 记录 `color=0xffe53935`）三种版本截图像素均为系统浅蓝紫 `RGB(190,196,238)`；Android 规范 action 图标只取 alpha 由系统着色，无法在应用侧指定红色。矢量保留红色填充，供不强制着色的 ROM。
+- **文档 / 门禁**：`TESTPLAN.md` A-09 / A-17 与 `plans/2026-11-19-android-client-plan.md` A4.1 记录；`gradlew :app:testDebugUnitTest :app:assembleDebug` 通过；Rust 未改。改动 2026-12-21 收尾已按用户指示提交并推送 `github/main`；本轮临时产物已清理（保留 `tmp/data/jniLibs` 与 `tmp/scripts`）。
+
 ## 2026-12-18 网络位置地址跟随、外网切内网恢复、手机导入冲突与图标分组导出
 
 - **桌面端隧道表单只留两栏地址**：`src/views/HomeView.vue` 删「主机」栏，只保留「内网入口」「外网入口」；`src/models/endpoints.ts` 新增 `primaryEndpoint`、`draftFromEndpoints(endpoints, fallbackHost?, fallbackPort?)`（旧配置无 `endpoints` 时把 `host:port` 回显到两条入口），至少填一条入口才能保存，`host:port` 由第一条有主机的入口派生。`endpoints.test.ts` 增 2 项。

@@ -383,8 +383,11 @@ fn create_forward(
     mobile: bool,
 ) -> Result<String> {
     // 手机端入口规则：in_app 从回环池拿独立地址；非 in_app 优先 127.0.0.1，但桌面端
-    // 多条转发可以靠域名入口共用 127.0.0.1:443，丢掉域名后端口会撞——撞了就从回环池
-    // 另取一个地址，别让整包导入失败。域名一律丢掉。
+    // 多条转发可以靠域名入口共用 127.0.0.1:443，丢掉 domain_host 后端口会撞——撞了就从
+    // 回环池另取一个地址，别让整包导入失败。
+    //
+    // 域名本身保留：手机端没有 hosts（不分配 `domain_host`），但 https 服务要靠它判定
+    // 「本地 TLS 终止」并把域名写进叶子 SAN；入口地址仍是 `local_host`。
     let (local_host, domain) = if mobile {
         let loopback_taken = !forward.in_app
             && services
@@ -396,11 +399,11 @@ fn create_forward(
         } else {
             "127.0.0.1".to_string()
         };
-        (host, String::new())
+        (host, forward.domain.clone())
     } else {
         (forward.local_host.clone(), forward.domain.clone())
     };
-    let status = services.tunnels.create(CreateTunnelRequest {
+    let req = CreateTunnelRequest {
         name: available_forward_name(services, &forward.name)?,
         server_id: server_id.to_string(),
         local_host,
@@ -419,7 +422,13 @@ fn create_forward(
         icon: forward.icon.clone(),
         group: forward.group.clone(),
         in_app: forward.in_app,
-    })?;
+    };
+    let status = if mobile {
+        // 域名只作 TLS SAN，不分配 domain_host（手机没有 hosts 入口）。
+        services.tunnels.create_mobile(req)?
+    } else {
+        services.tunnels.create(req)?
+    };
     Ok(status.id)
 }
 
@@ -454,7 +463,7 @@ mod tests {
     use crate::models::credential::CredentialStore;
     use crate::models::runtime::{new_instance_id, ProcessIdentity, RuntimeStore};
     use crate::models::server::ServerStore;
-    use crate::models::tunnel::TunnelStore;
+    use crate::models::tunnel::{effective_addr, entry_mode, EntryMode, TunnelStore};
 
     struct Fixture {
         dir: PathBuf,
@@ -846,7 +855,7 @@ mod tests {
     }
 
     /// 手机端导入：`in_app` 服务各拿一个独立回环地址（cookie 按 host 隔离），
-    /// 非 `in_app` 仍监听 `127.0.0.1`，域名入口被丢掉；删掉后地址可回收。
+    /// 非 `in_app` 仍监听 `127.0.0.1`；域名保留作 TLS SAN、但不分配 `domain_host`；删掉后地址可回收。
     #[tokio::test]
     async fn mobile_import_assigns_a_loopback_alias_per_in_app_forward() {
         let f = fixture("mobile-alias");
@@ -878,9 +887,16 @@ mod tests {
             "127.0.0.1",
             "非 in_app 仍监听 127.0.0.1"
         );
+        assert_eq!(
+            by_name("面板").domain,
+            "home.example.com",
+            "域名保留作 TLS 证书 SAN"
+        );
         for tunnel in &forwards {
-            assert!(tunnel.domain.is_empty(), "手机端忽略域名入口");
-            assert!(tunnel.domain_host.is_empty());
+            assert!(
+                tunnel.domain_host.is_empty(),
+                "手机没有 hosts，不分配 domain_host"
+            );
         }
 
         // 删掉服务器后地址回收：重新导入仍从 127.0.0.2 开始。
@@ -896,6 +912,34 @@ mod tests {
                 .expect("面板")
                 .local_host,
             "127.0.0.2"
+        );
+    }
+
+    /// 手机端 https 入口：域名保留（规范化）、不分配 domain_host，入口仍是回环别名，
+    /// 入口模式判为本地 TLS 终止（②）。
+    #[tokio::test]
+    async fn mobile_import_keeps_https_domain_for_local_tls_termination() {
+        let f = fixture("mobile-tls");
+        let mut doc = bundle("家里", "srv_home", &[("面板", 8443)], Some("pw"));
+        let forward = &mut doc.servers[0].forwards[0];
+        forward.scheme = "https".to_string();
+        forward.remote_scheme = Some("http".to_string());
+        forward.domain = "Home.Example.COM".to_string();
+        forward.in_app = true;
+
+        apply_with(&f.services, doc, true)
+            .await
+            .expect("mobile import");
+        let forwards = forwards_of(&f, "srv_home");
+        let tunnel = &forwards[0];
+        assert_eq!(tunnel.local_host, "127.0.0.2");
+        assert_eq!(tunnel.domain, "home.example.com");
+        assert!(tunnel.domain_host.is_empty());
+        assert_eq!(effective_addr(tunnel), ("127.0.0.2", 8443));
+        assert_eq!(
+            entry_mode(tunnel).expect("entry mode"),
+            EntryMode::Terminate,
+            "https 入口应走本地 TLS 终止"
         );
     }
 

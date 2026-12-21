@@ -7,11 +7,12 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.graphics.drawable.Icon
 import android.os.IBinder
-import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import cn.zly.threadline.AppDirs
 import cn.zly.threadline.MainActivity
+import cn.zly.threadline.R
 import cn.zly.threadline.log.TlLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -79,13 +80,20 @@ class CoreService : Service() {
 
     private fun ensureChannel() {
         val manager = getSystemService(NotificationManager::class.java) ?: return
-        if (manager.getNotificationChannel(CHANNEL_ID) != null) return
-        manager.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "核心运行状态", NotificationManager.IMPORTANCE_LOW).apply {
-                description = "Threadline 核心在后台维持 SSH 会话时显示"
-                setShowBadge(false)
-            },
-        )
+        if (manager.getNotificationChannel(CHANNEL_ID) == null) {
+            manager.createNotificationChannel(
+                // IMPORTANCE_DEFAULT：LOW 会被 MIUI / HyperOS 归入不重要通知并折叠进
+                // 「更多通知」，常驻卡片和紧凑操作按钮就看不到了；静音靠渠道静音配置。
+                NotificationChannel(CHANNEL_ID, "核心运行状态", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                    description = "Threadline 核心在后台维持 SSH 会话时显示"
+                    setShowBadge(false)
+                    setSound(null, null)
+                    enableVibration(false)
+                },
+            )
+        }
+        // 旧渠道（IMPORTANCE_LOW，无法由应用提升重要性）已停用，清理掉避免设置里留两条。
+        manager.deleteNotificationChannel(LEGACY_CHANNEL_ID)
     }
 
     private fun buildNotification(summary: String): Notification {
@@ -101,23 +109,34 @@ class CoreService : Service() {
             Intent(this, CoreService::class.java).setAction(ACTION_STOP_ALL),
             PendingIntent.FLAG_IMMUTABLE,
         )
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        // MIUI / HyperOS 默认只渲染标准模板；带自定义 contentView 的通知会被「通知过滤」
+        // 折叠进「更多通知」，且 Android 17 自定义通知还需在视图树里放 SystemUI 的
+        // notification_main_column，否则被丢弃。这里用标准 MediaStyle：
+        // setShowActionsInCompactView 把「停止全部」放进紧凑视图，折叠态就能直接点，
+        // 同时媒体样式不会被小米的「不重要通知」折叠（小米官方也支持该适配接口）。
+        val stopAction = Notification.Action.Builder(
+            Icon.createWithResource(this, R.drawable.ic_notification_stop),
+            "停止全部",
+            stopAll,
+        ).build()
+        return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_notify_sync)
-            .setContentTitle("Threadline 正在运行")
+            .setContentTitle("Threadline")
             .setContentText(summary)
-            // 小米（MIUI / HyperOS）默认只渲染标准视图、标准视图不显示 Actions；不加 BigTextStyle
-            // 就没有展开箭头，「停止全部」永远出不来（实测 Android 16 / Redmi K70E，界面树无按钮也无箭头）。
-            .setStyle(NotificationCompat.BigTextStyle().bigText(summary))
+            .setStyle(Notification.MediaStyle().setShowActionsInCompactView(0))
+            .setCategory(Notification.CATEGORY_SERVICE)
+            .addAction(stopAction)
             .setContentIntent(open)
             .setOngoing(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "停止全部", stopAll)
+            .setOnlyAlertOnce(true)
+            .setPriority(Notification.PRIORITY_LOW)
             .build()
     }
 
     companion object {
         private const val TAG = "Threadline"
-        private const val CHANNEL_ID = "threadline.core"
+        private const val CHANNEL_ID = "threadline.core.v2"
+        private const val LEGACY_CHANNEL_ID = "threadline.core"
         private const val NOTIFICATION_ID = 1
         private const val ACTION_STOP_ALL = "cn.zly.threadline.STOP_ALL"
 

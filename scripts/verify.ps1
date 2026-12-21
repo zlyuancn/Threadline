@@ -122,6 +122,27 @@ try {
         } finally { Pop-Location }
     }
 
+    # M-06: the mobile facade may only expose the allowed top-level functions.
+    # Servers/credentials stay read-only; the only writes are forward CRUD plus
+    # enable/disable/endpoint/start/stop on existing items.
+    Step 'facade export surface (M-06)' {
+        $binding = Join-Path $root 'android\app\src\main\java\uniffi\tl_mobile\tl_mobile.kt'
+        $text = Get-Content $binding -Raw
+        $found = @([regex]::Matches($text, 'uniffi_tl_mobile_fn_func_([a-z0-9_]+)') |
+            ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+        $allowed = @(
+            'apply_bundle', 'build_info', 'create_forward', 'data_dir', 'fetch_share_bundle',
+            'gateway_root_pem', 'init', 'install_keystore', 'list_app_groups', 'list_servers',
+            'list_tunnels', 'preview_bundle', 'remove_forward', 'remove_server', 'set_endpoint_mode',
+            'set_server_enabled', 'start_forward', 'start_tunnel', 'startup_restore', 'stop_tunnel',
+            'subscribe', 'update_forward'
+        ) | Sort-Object -Unique
+        $extra = @($found | Where-Object { $allowed -notcontains $_ })
+        $missing = @($allowed | Where-Object { $found -notcontains $_ })
+        if ($extra.Count -gt 0) { throw "unexpected facade exports (M-06): $($extra -join ', ')" }
+        if ($missing.Count -gt 0) { throw "missing facade exports (M-06): $($missing -join ', ')" }
+    }
+
     Write-Host ''
     Write-Host 'Local gate GREEN.' -ForegroundColor Green
 }

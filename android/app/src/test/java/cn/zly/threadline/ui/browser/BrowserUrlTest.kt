@@ -24,11 +24,23 @@ class BrowserUrlTest {
     }
 
     @Test
-    fun nonHttpEntriesAreRejectedWithAReason() {
-        assertNull(BrowserUrl.entryUrl("https", "127.0.0.2", 443, ""))
+    fun nonWebEntriesAreRejectedWithAReason() {
         assertNull(BrowserUrl.entryUrl("tcp", "127.0.0.2", 2222, ""))
         assertNull(BrowserUrl.unsupportedReason("http"))
-        assertNotNull(BrowserUrl.unsupportedReason("https"))
         assertNotNull(BrowserUrl.unsupportedReason("ssh"))
+        assertNotNull(BrowserUrl.unsupportedReason("rdp"))
+    }
+
+    @Test
+    fun httpsEntryIsBuiltFromLocalAddress() {
+        assertEquals(
+            "https://127.0.0.2:8443",
+            BrowserUrl.entryUrl("https", "127.0.0.2", 8443, ""),
+        )
+        assertEquals(
+            "https://127.0.0.3:443/admin",
+            BrowserUrl.entryUrl("HTTPS", "127.0.0.3", 443, "admin"),
+        )
+        assertNull(BrowserUrl.unsupportedReason("https"))
     }
 }

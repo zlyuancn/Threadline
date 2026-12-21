@@ -8,6 +8,7 @@ pub mod admin;
 pub mod gateway;
 pub mod hosts_sync;
 pub mod mobile_export;
+pub mod mobile_forward;
 pub mod mobile_import;
 pub mod profile;
 pub mod share_lan;

@@ -92,6 +92,12 @@ object ControlServer {
             "dump" -> dump(service)
             "click" -> clickText(service, req.getString("text"))
             "tap" -> tap(service, req.getInt("x"), req.getInt("y"))
+            "swipe" -> swipe(
+                service,
+                req.getInt("x1"), req.getInt("y1"),
+                req.getInt("x2"), req.getInt("y2"),
+                req.optInt("ms", 300),
+            )
             "setText" -> setText(service, req.getInt("index"), req.getString("value"))
             "global" -> global(service, req.getString("action"))
             else -> fail("unknown cmd")
@@ -210,6 +216,25 @@ object ControlServer {
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
         val dispatched = service.dispatchGesture(gesture, null, null)
         return if (dispatched) ok(JSONObject().put("tap", JSONArray(listOf(x, y)))) else fail("gesture rejected")
+    }
+
+    private fun swipe(
+        service: AccessibilityService,
+        x1: Int, y1: Int, x2: Int, y2: Int,
+        ms: Int,
+    ): String {
+        val path = Path().apply {
+            moveTo(x1.toFloat(), y1.toFloat())
+            lineTo(x2.toFloat(), y2.toFloat())
+        }
+        val stroke = GestureDescription.StrokeDescription(path, 0L, ms.coerceIn(50, 2000).toLong())
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        val dispatched = service.dispatchGesture(gesture, null, null)
+        return if (dispatched) {
+            ok(JSONObject().put("swipe", JSONArray(listOf(x1, y1, x2, y2))))
+        } else {
+            fail("gesture rejected")
+        }
     }
 
     private fun setText(service: AccessibilityService, index: Int, value: String): String {

@@ -21,9 +21,13 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -62,6 +66,7 @@ fun AppsScreen(
     onOpenImport: () -> Unit,
     onOpenApp: (TunnelInfo) -> Unit,
     onOpenKeepAlive: () -> Unit,
+    onAddForward: () -> Unit,
 ) {
     val apps = snapshot.tunnels.filter { it.inApp }.sortedBy { it.name }
     val running = apps.count { it.state == "running" }
@@ -88,6 +93,11 @@ fun AppsScreen(
             },
         ) {
             ModeSwitch(mode = snapshot.endpointMode, onChange = onSwitchMode)
+            if (snapshot.servers.isNotEmpty()) {
+                IconButton(onClick = onAddForward) {
+                    Icon(Icons.Filled.Add, contentDescription = "添加应用转发", tint = TlColors.Brand)
+                }
+            }
             TextButton(onClick = onOpenImport) { Text("导入") }
         }
 
