@@ -2,6 +2,21 @@
 
 > 只增不改。收口时从 `TODO.md` 整条搬入，带完成日期、门禁结果与详情指针。
 
+## 2026-12-22 发布 v0.5.0
+
+- **版本**：`0.5.0`（语义化版本，自 `0.4.2` 起含新功能），提交 `c0d8a97`，tag `v0.5.0` 已推送；
+  `main` 从 `48887bb` 前进到 `c0d8a97`。版本号同步：`package.json`、根 `Cargo.toml`、`src-tauri/Cargo.toml`、
+  `src-tauri/tauri.conf.json`，两份 `Cargo.lock` 由 cargo 自动更新。
+- **内容**（自 `v0.4.2` 起 40 个提交，Android 端未发版不随桌面版发布，其余文档/脚本/测试提交不计）：
+  - 新增：服务器「内网 / 外网」双入口与侧栏网络位置切换 `2e42237` / `904ff03`，隧道表单两栏入口与地址跟随 `bb34bc7`；
+    配置迁移 `.tlmobile`（导出 / 导入 / 局域网分享，旧 `.threadline` 入口下线）`2dc06cb`；
+    可观测性日志（核心按天落盘、助手日志轮转、日志页双来源与导出、接口与业务打点）`fce616d`…`bf71c63`。
+  - 修复：管理页采集超时与过期响应 `de2cb92` / `1e1d94e`，面板闪烁 `a76d2b8`，域名网关连接泄漏 `1c19b61`，
+    按服务器的会话 / 入口锁 `8d208e2`。
+- **门禁**：`bash scripts/verify.sh` → `Local gate GREEN.`（两套 workspace fmt/clippy/test、前端 191、vite build、
+  msocheck、Android 交叉编译与 Gradle 单测）。跑门禁前停掉了本机正在运行的 Threadline / tl-core。
+- **发布**：Release 流水线 run `50964973839`（tag 触发）已排队；正文由 `release-notes.ps1` 从 `CHANGELOG.md` 0.5.0 节生成。
+
 ## 2026-12-21 安卓通知栏折叠态「停止全部」紧凑按钮（A-17 点击通过）
 
 - **背景**：A-17 通知摘要与动作早先已通过，但 HyperOS 折叠态不显示 `addAction` 按钮，真机点击验证一直未做；用户要求「在通知栏增加停止按钮」。
