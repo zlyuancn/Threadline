@@ -2,6 +2,29 @@
 
 > 只增不改。收口时从 `TODO.md` 整条搬入，带完成日期、门禁结果与详情指针。
 
+## 2026-12-22 发布 v0.6.0（Android 首次随 Release 发布）
+
+- **版本**：`0.6.0`，提交 `b118f0c`，tag `v0.6.0` 已推送；`main` 从 `494d481` 前进到 `b118f0c`。
+  同步位置：`package.json`、根 `Cargo.toml`、`src-tauri/Cargo.toml`、`src-tauri/tauri.conf.json`、
+  `android/app/build.gradle.kts`（`versionName 0.6.0` / `versionCode 7`），两份 `Cargo.lock` 由 cargo 更新。
+- **背景**：0.5.0 虽已落地 Android 端，但 Release 只有 Windows 包、README / CHANGELOG 也没说支持 Android；
+  用户指出后拍板（决策 `docs/decisions/0007-android-public-signing-key.md`）：用仓库内公开密钥签名、
+  Android 版本号与桌面统一、下一个版本带安卓。
+- **改动**：
+  - 生成公开签名密钥 `android/signing/threadline-release.keystore`（PKCS12 / RSA 2048 / 别名 `threadline`），
+    `android/app/build.gradle.kts` 增加 `signingConfigs.release` 并接到 `buildTypes.release`。
+  - `.github/workflows/release.yml` 的 build job 增加：JDK 17 → NDK 27.2.12479018（缺失时 sdkmanager 安装）→
+    `rustup target add aarch64-linux-android` + `cargo-ndk 4.1.2` → `cargo ndk -t arm64-v8a -o tmp/data/jniLibs build -p tl-mobile --release --lib` →
+    `gradlew :app:assembleRelease` → 产出 `Threadline_<版本>_arm64.apk`、计入 `SHA256SUMS.txt` 并附到 Release。
+  - `README.md` / `README.en.md` 徽章与功能介绍加 Android，新增 Android 安装与配置迁移步骤、FAQ
+    （日志位置更新、公开签名说明）、Android 源码构建说明；`CHANGELOG.md` 0.6.0 节；`scripts/release-footer.md`
+    Android 包说明；`scripts/README.md` 补发布脚本索引；`docs/TODO.md` 安卓发版状态与 `AGENTS.md` 当前状态同步。
+- **门禁**：`bash scripts/verify.sh` → `Local gate GREEN.`（EXIT 0）；本机另跑
+  `android/gradlew.bat :app:assembleRelease` 通过，`apksigner verify --print-certs` 显示
+  `CN=Threadline, OU=Release, O=zlyuancn, C=CN`（SHA-256 `1512f9bc…`），`aapt2` 读出
+  `versionCode='7' versionName='0.6.0'`，APK 26,455,852 字节。旧 debug 签名测试包与新密钥不同，需先卸载。
+- **发布**：Release 流水线 run `50971604156`（tag 触发）in_progress；`main` 推送同时触发 CI，完成后核对。
+
 ## 2026-12-22 发布 v0.5.0
 
 - **版本**：`0.5.0`（语义化版本，自 `0.4.2` 起含新功能），提交 `c0d8a97`，tag `v0.5.0` 已推送；
