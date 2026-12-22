@@ -11,7 +11,9 @@
 
 ![Threadline apps page](docs/images/apps.png)
 
-*26 forwards running at once. One SSH session per tunnel, shared by its forwards; icons come from site favicons.*
+*Apps page: forwards laid out as grouped tiles, icons pulled from site favicons. One SSH session per tunnel, shared by its forwards.*
+
+> Want a step-by-step walkthrough of every feature? See the [user guide](docs/guide/README.md) — from the first connection to domain HTTPS, server management and the Android app, each feature taught with screenshots.
 
 [中文文档](README.md)
 
@@ -32,35 +34,48 @@
 | | |
 |---|---|
 | **Parallel tunnels** | One SSH session per tunnel, started and stopped independently |
+| **LAN / WAN dual entry** | Each server takes a LAN entry and a WAN entry (direct on the local network, mapped address away from home); the switch at the end of the **All forwards** row flips the current network location — the core rebuilds sessions on the new entry and restores the enabled forwards by itself |
+| **Local machine access** | Programs running on this PC can get a domain entry too (`app.example.com` → `127.0.0.1:3000`): a built-in **Local** row in the sidebar acts as an already-connected tunnel, no SSH needed |
 | **Auto-reconnect** | Backoff reconnect; the set of forwards that were running comes back by itself |
-| **Domain access** | Each forward can get a `127.0.0.2–254` loopback entry, resolved through a managed hosts block |
-| **Local gateway CA** | HTTPS handled per the "local scheme × remote scheme" grid: plaintext pass-through, local termination, or end-to-end passthrough |
-| **Apps page** | Forwards grouped into tiles, icons pulled from site favicons, full-text search |
+| **Domain access** | Each forward can get a `127.0.0.2–254` loopback entry, resolved through a managed hosts block; forwards on the same domain share one loopback address and are told apart by port (web page + SSH on one host) |
+| **Local gateway CA** | HTTPS handled per the "local scheme × remote scheme" grid: plaintext pass-through, local termination, or end-to-end passthrough; web forwards can opt into **HTTP header rewrite** (Host / X-Forwarded-* / Location / custom headers) |
+| **Apps page** | Forwards grouped into tiles, icons pulled from site favicons, full-text search; edit mode lets you drag to reorder and regroup, create / rename / delete groups, and **Hide after open** tucks the panel away when the browser takes over |
 | **Autostart** | One switch; with it on, tunnels work before anyone logs in (SYSTEM scheduled task) |
 | **Global hotkey** | `Ctrl+Alt+T` summons the panel; rebindable |
 | **Plain TCP** | RDP, SSH, MySQL, Redis — just port forwarding with different default ports |
-| **Server manage** | Open **Manage** on a tunnel to see the machine itself: CPU, memory, load, disks, traffic, disk IO, top processes, containers; terminal / files / firewall already have reserved slots |
-| **Android app** | Same Rust core (`tl-core` shared) on the phone: import the encrypted transfer bundle exported by the desktop (file or QR scan), three tabs for apps / tunnels / settings, an in-app browser for `127.0.0.x` loopback entries with local HTTPS termination, add / edit / delete app forwards, view and export logs. **Limits**: arm64-v8a only, Android 8.0+; servers and SSH tunnels must be created on the desktop and imported; no domain access on the phone — only `127.0.0.x:<port>`; `-L` only |
+| **Server manage** | Open **Manage** on a tunnel to see the machine itself: overview (live CPU / memory / GPU / disk / network readings), **terminal** (login shell, borrowing the tunnel's session), **container management** (list / logs / start-stop / console), **virtual machines** (libvirt list and lifecycle actions); files / processes / firewall modules have reserved slots |
+| **Config migration** | Package "tunnels + forwards" into an encrypted `.tlmobile` bundle (Argon2id + AES-256-GCM): export to file / import from file / import from LAN address / share on LAN (address + passphrase QR codes, the phone just scans); credentials are not included, import previews the diff before confirming |
+| **Logs** | Settings page switches between core / agent sources, picks file and line count, exports a merged txt in one click; core logs land per day with a 7-day retention, passwords and passphrases never reach the log |
+| **Update check** | Manual check in settings plus a silent check after launch — only a new version prompts; download with progress bar, silent install, auto-restart, and "skip this version" |
+| **Android app** | Same Rust core (`tl-core` shared) on the phone: import the encrypted transfer bundle exported by the desktop (file or QR scan), three tabs for apps / tunnels / settings, an in-app browser for `127.0.0.x` loopback entries with local HTTPS termination, add / edit / delete app forwards, foreground service with a "stop all" notification, keep-alive guide, view and export logs. **Limits**: arm64-v8a only, Android 8.0+; servers and SSH tunnels must be created on the desktop and imported; no domain access on the phone — only `127.0.0.x:<port>`; `-L` only |
 
 Local forwarding only (`-L`). **No** remote forwarding (`-R`), **no** SOCKS5 (`-D`).
 
 ![All forwards](docs/images/forwards.png)
 
-*Each card reads "this local entry → that remote service", with a one-click domain entry.*
+*Each card reads "this local entry → that remote service", with a one-click domain entry; the "LAN ⇄ WAN" switch at the end of the row flips the current network location.*
 
-The look is swappable: 16 light/dark themes that only change colours, never layout — and your pick survives a restart.
+![Server manage](docs/images/admin-overview.png)
+
+*Server manage · overview: live CPU / memory / GPU gauges with disk and network readings; terminal, container and VM modules are one click away on the same page.*
+
+The look is swappable: 12 light/dark themes that only change colours, never layout — and your pick survives a restart.
 
 ![Settings](docs/images/settings.png)
+
+*Settings: appearance, tunnel management, config migration, logs, update check and more panels.*
 
 ---
 
 ## Quick start
 
 1. Download `Threadline_x.y.z_x64-setup.exe` from [Releases](https://github.com/zlyuancn/Threadline/releases) and install.
-2. Open **Threadline**, click *New connection*, fill in host, port, user and credential.
+2. Open **Threadline**, click *New connection*, fill in a name, LAN / WAN entries (at least one), user and credential (password or key).
 3. On first connect you are asked to verify the host key fingerprint — **trust it only if it matches what `ssh` shows in your terminal**.
 4. Click *New forward*: remote `127.0.0.1:8123` (Home Assistant, say), local `127.0.0.1:8123`.
 5. Open <http://127.0.0.1:8123>. Want a domain instead? Fill in *Access domain* — hosts is written on save when the core already has rights, otherwise click **Write hosts** on the banner.
+
+> For a detailed walkthrough of every feature (apps page layout, network location switching, server management, domain HTTPS, config migration, Android), see the [user guide](docs/guide/README.md).
 
 **Android app**: download `Threadline_x.y.z_arm64.apk` from [Releases](https://github.com/zlyuancn/Threadline/releases) and install it (allow installing unknown apps). On the desktop open **Settings → Config migration** and pick *Export to file* or *Share on LAN*; on the phone open Threadline → *Import*, pick the file or scan the QR code → enter (or auto-fill) the 32-character passphrase → review the diff and confirm, then tap a tile on the **Apps** tab to open it in the in-app browser. Uninstall any earlier locally debug-signed build first.
 
