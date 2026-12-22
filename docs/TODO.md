@@ -534,10 +534,11 @@ C 档（DNS 劫持）留后续。技术栈：Kotlin + Compose + Rust 共享核�
   - **下一步**：2026-12-21 真机点检：A-49 / A-50 / A-51 / **A-52 全部通过**（A-51 修复编辑后无法重连的 bug 并加回归单测；A-52 改为导出根证书到下载 + 设置手动安装引导，用户装根后 Chrome 正常打开、受信任凭据出现该根，并修复重复导出产生 `(1)` 副本）；同日通知栏「停止全部」改为标准 `MediaStyle` 紧凑按钮
     （`setShowActionsInCompactView(0)`，折叠态直接显示电源图标按钮，`uiautomator` 节点 `action0` / `content-desc=停止全部`），
     用户 22:18 点击实测日志 `通知栏停止全部：停了 1 个会话`、摘要变「正在运行 0 / 31 条服务」；**A-17 动作点击通过**，
-    `gradlew :app:testDebugUnitTest :app:assembleDebug` 通过。**剩余真机 / 人工项：仅 Android 发版**。
+    `gradlew :app:testDebugUnitTest :app:assembleDebug` 通过。**剩余真机 / 人工项：无**。
     ① 安卓端 HTTPS 本地 TLS 终止通过；② A2.1 应用转发通过；③ 设置页装根引导通过；④ 手机端域名访问（C 档 DNS）2026-12-21 用户拍板**放弃**（决策 `0006-mobile-drop-domain-access.md`）。
   提交：以上全部改动 2026-12-21 收尾已按用户指示提交并推送 `github/main`。
-  Android 发版未定（0.1.5 仅本机签名安装，未发布）。
+  Android 发版：2026-12-22 起随 v0.6.0 Release 发布 `Threadline_0.6.0_arm64.apk`（版本号与桌面统一，
+  仓库内公开密钥签名，决策 `0007-android-public-signing-key.md`）；旧 debug 签名测试包需先卸载。
   通知实现注意（2026-12-21）：HyperOS 会把带自定义 `contentView` 的通知折叠进「更多通知」且 Android 17 SystemUI
   校验自定义视图需含 `notification_main_column`（否则丢弃），不要回头改自定义布局；紧凑按钮图标由系统统一着色，
   矢量填充色与 `Notification.Builder.setColor` 均不生效（实测白 / 红 `<path>` 与红色 `color` 渲染同为系统浅蓝紫），

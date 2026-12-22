@@ -6,11 +6,19 @@
 
 | 脚本 | 用途 |
 |---|---|
-| `verify.ps1` | 本机门禁：`cargo fmt --check` → `clippy -D warnings` → `cargo test` → 陈旧副本检查 → Agent 测试 → `msocheck` → 前端测试与构建。提交前必须全绿 |
+| `verify.ps1` | 本机门禁：`cargo fmt --check` → `clippy -D warnings` → `cargo test` → 陈旧副本检查 → Agent 测试 → `msocheck` → 前端测试与构建 → Android 交叉编译与 Gradle 单测。提交前必须全绿 |
 | `verify.sh` | `verify.ps1` 的薄封装（Git Bash 用） |
 | `prebuild.ps1` | `tauri build` 的 `beforeBuildCommand`：先 `cargo build --release -p tl-core` 重建核心，再 stage sidecar，最后 `pnpm build` |
 | `bundle-sidecars.ps1` | 把 `target/release/tl-core.exe` 拷成 `src-tauri/binaries/tl-core-<triple>.exe`。**只接受 release**，缺失即报错 |
 | `make-icon.ps1` | 用 GDI+ 现画 `app-icon.png`，再由 Tauri CLI 派生全套图标 |
+
+## 发布
+
+| 脚本 | 用途 |
+|---|---|
+| `release.ps1` | 从 `package.json` 读版本 → 校验工作树干净 → 打 annotated tag `vX.Y.Z` → 推 `github` 的 `main` 与 tag；`-DryRun` / `-NoPush` 只检查不推送 |
+| `release-notes.ps1` | 从 `CHANGELOG.md` 对应版本小节生成 Release 正文（拼接 `release-footer.md`）；缺小节直接报错 |
+| `release-footer.md` | Release 正文页脚：Windows 安装说明与 Android 包说明 |
 
 ## 冒烟
 

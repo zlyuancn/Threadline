@@ -3,10 +3,11 @@
 **Turn a service on a remote machine into a local port or a local domain.**
 
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-lightgrey)](#requirements)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20Android%208%2B-lightgrey)](#requirements)
 [![Release](https://img.shields.io/github/v/release/zlyuancn/Threadline?include_prereleases&sort=semver)](https://github.com/zlyuancn/Threadline/releases)
 
 > The installer is **not code-signed**, so SmartScreen shows "Unknown publisher" on first run — click "More info → Run anyway". Verify against `SHA256SUMS.txt` first.
+> The Android app ships in the same release as `Threadline_x.y.z_arm64.apk` (arm64-v8a only, Android 8.0+).
 
 ![Threadline apps page](docs/images/apps.png)
 
@@ -39,6 +40,7 @@
 | **Global hotkey** | `Ctrl+Alt+T` summons the panel; rebindable |
 | **Plain TCP** | RDP, SSH, MySQL, Redis — just port forwarding with different default ports |
 | **Server manage** | Open **Manage** on a tunnel to see the machine itself: CPU, memory, load, disks, traffic, disk IO, top processes, containers; terminal / files / firewall already have reserved slots |
+| **Android app** | Same Rust core (`tl-core` shared) on the phone: import the encrypted transfer bundle exported by the desktop (file or QR scan), three tabs for apps / tunnels / settings, an in-app browser for `127.0.0.x` loopback entries with local HTTPS termination, add / edit / delete app forwards, view and export logs. **Limits**: arm64-v8a only, Android 8.0+; servers and SSH tunnels must be created on the desktop and imported; no domain access on the phone — only `127.0.0.x:<port>`; `-L` only |
 
 Local forwarding only (`-L`). **No** remote forwarding (`-R`), **no** SOCKS5 (`-D`).
 
@@ -59,6 +61,8 @@ The look is swappable: 16 light/dark themes that only change colours, never layo
 3. On first connect you are asked to verify the host key fingerprint — **trust it only if it matches what `ssh` shows in your terminal**.
 4. Click *New forward*: remote `127.0.0.1:8123` (Home Assistant, say), local `127.0.0.1:8123`.
 5. Open <http://127.0.0.1:8123>. Want a domain instead? Fill in *Access domain* — hosts is written on save when the core already has rights, otherwise click **Write hosts** on the banner.
+
+**Android app**: download `Threadline_x.y.z_arm64.apk` from [Releases](https://github.com/zlyuancn/Threadline/releases) and install it (allow installing unknown apps). On the desktop open **Settings → Config migration** and pick *Export to file* or *Share on LAN*; on the phone open Threadline → *Import*, pick the file or scan the QR code → enter (or auto-fill) the 32-character passphrase → review the diff and confirm, then tap a tile on the **Apps** tab to open it in the in-app browser. Uninstall any earlier locally debug-signed build first.
 
 ---
 
@@ -171,6 +175,8 @@ cargo test --workspace          # core tests
 >
 > **Running agent tests alone** needs two compile-time artifacts first: `pnpm build` (creates `dist/`) and `scripts/bundle-sidecars.ps1` (creates `binaries/tl-core-*.exe`); otherwise `tauri-build` fails outright. `verify.ps1` does both for you.
 
+Building the Android app from source (`android/` + `crates/tl-mobile`): JDK 17, Android SDK platform 35 / build-tools 35 / NDK `27.2.12479018`, `cargo-ndk 4.1.2`, Rust target `aarch64-linux-android`. Run `cargo ndk -t arm64-v8a -o tmp/data/jniLibs build -p tl-mobile --release --lib`, then `gradlew.bat :app:assembleRelease` inside `android/` (`verify.ps1` runs the cross-compile and Gradle tests automatically).
+
 ---
 
 ## FAQ
@@ -183,7 +189,9 @@ cargo test --workspace          # core tests
 
 **Port already in use?** Pick another local port, or click the dice for a free one.
 
-**Where are the logs?** `%PUBLIC%\Threadline\logs\agent.log`. Core logs are not yet written to disk, so the in-app log page may stay empty.
+**Where are the logs?** Core logs live in `%PUBLIC%\Threadline\logs\core-YYYY-MM-DD.log` (local date, kept 7 days); the agent log `agent.log` rotates at 1 MB keeping 3 files. **Settings → Logs** switches between the two sources and exports them in one click.
+
+**How is the Android APK signed?** With the public key committed in the repo (`android/signing/threadline-release.keystore`, password in `android/app/build.gradle.kts`). It is not a secret and **only guarantees in-place upgrades within the same package name** — it is not an authenticity proof. Download only from this repo's Releases and check `SHA256SUMS.txt`. The key will not be rotated.
 
 **What is left after uninstall?** See the five steps above.
 

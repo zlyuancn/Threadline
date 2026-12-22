@@ -11,6 +11,26 @@
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-22
+
+### 新增
+
+- **Android 端首次随 Release 发布**：同一 Release 附 `Threadline_x.y.z_arm64.apk`（仅 arm64-v8a，Android 8.0+）。
+  手机端跑同一套 Rust 核心（`tl-core` 共享编进 App）：从电脑「配置迁移」导出的 `.tlmobile` 加密包导入
+  （文件传输或同一 Wi-Fi 下扫二维码 → 32 位口令 → 预览差异确认）、应用磁贴 / 隧道开关 / 设置三页、
+  内置浏览器打开 `127.0.0.x` 回环地址（含本地 HTTPS 终止，可按引导导出并安装本地根证书）、
+  添加 / 编辑 / 删除应用转发、前台服务常驻与通知栏「停止全部」、后台保活引导，以及日志查看与导出。
+  限制：服务器与 SSH 隧道只能在电脑上建好后导入；手机端不做域名访问，只用 `127.0.0.x:<端口>`；
+  同样只做 `-L`；旧版本机 debug 签名测试包需先卸载。
+
+### 变更
+
+- Android 版本号与桌面统一（`versionName 0.6.0` / `versionCode 7`），发版流水线用同一个 tag 一并构建
+  APK 并计入 `SHA256SUMS.txt`。
+- Android APK 用仓库内公开的密钥签名（`android/signing/threadline-release.keystore`，口令见
+  `android/app/build.gradle.kts`）：不保密，只保证同包名版本能覆盖升级，不作来源防伪凭据；密钥不会更换。
+  桌面端 0.5.0 → 0.6.0 之间无桌面功能改动。
+
 ## [0.5.0] - 2026-12-22
 
 ### 新增
@@ -318,7 +338,8 @@
 - 安装包未做代码签名，首次运行会有 SmartScreen 提示。
 - 核心日志暂未落盘，日志页可能为空。
 
-[Unreleased]: https://github.com/zlyuancn/Threadline/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/zlyuancn/Threadline/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/zlyuancn/Threadline/releases/tag/v0.6.0
 [0.5.0]: https://github.com/zlyuancn/Threadline/releases/tag/v0.5.0
 [0.2.0]: https://github.com/zlyuancn/Threadline/releases/tag/v0.2.0
 [0.1.0]: https://github.com/zlyuancn/Threadline/releases/tag/v0.1.0

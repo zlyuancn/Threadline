@@ -141,13 +141,63 @@ jobs:
           Copy-Item "licenses" $stage -Recurse
           Compress-Archive -Path $stage -DestinationPath "Threadline_${{ inputs.tag || github.ref_name }}_x64-portable.zip" -Force
 
-      # 哈希必须覆盖全部发布物，且在便携包生成之后。
+      # ---- 安卓（arm64-v8a）：与桌面同 tag 发布，签名密钥随仓库公开（决策 0007）----
+      - name: 安装 JDK 17（Android Gradle）
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: 准备 Android NDK
+        shell: pwsh
+        run: |
+          $sdk = $env:ANDROID_HOME
+          if (-not $sdk) { $sdk = $env:ANDROID_SDK_ROOT }
+          if (-not $sdk) { throw "ANDROID_HOME / ANDROID_SDK_ROOT 未设置" }
+          $ndk = Join-Path $sdk "ndk\27.2.12479018"
+          if (-not (Test-Path $ndk)) {
+            $sdkmanager = Get-ChildItem (Join-Path $sdk "cmdline-tools") -Recurse -Filter sdkmanager.bat -ErrorAction SilentlyContinue |
+              Select-Object -First 1
+            if (-not $sdkmanager) { throw "找不到 sdkmanager.bat（SDK: $sdk）" }
+            & $sdkmanager.FullName "ndk;27.2.12479018"
+            if ($LASTEXITCODE -ne 0) { throw "NDK 27.2.12479018 安装失败" }
+          }
+          "ANDROID_NDK_HOME=$ndk" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "ANDROID_NDK_HOME=$ndk"
+
+      - name: 安卓 Rust 目标与 cargo-ndk
+        shell: pwsh
+        run: |
+          rustup target add aarch64-linux-android
+          if ($LASTEXITCODE -ne 0) { throw "rustup target add 失败" }
+          cargo install cargo-ndk --version 4.1.2 --locked
+          if ($LASTEXITCODE -ne 0) { throw "cargo-ndk 安装失败" }
+
+      - name: 构建安卓门面（arm64-v8a）
+        run: cargo ndk -t arm64-v8a -o tmp/data/jniLibs build -p tl-mobile --release --lib
+
+      - name: 打包 Android APK
+        working-directory: android
+        run: .\gradlew.bat :app:assembleRelease
+
+      - name: 产出安卓包
+        shell: pwsh
+        run: |
+          $apk = "android/app/build/outputs/apk/release/app-release.apk"
+          if (-not (Test-Path $apk)) { throw "APK 未生成: $apk" }
+          $version = (Get-Content package.json -Raw -Encoding UTF8 | ConvertFrom-Json).version
+          $name = "Threadline_${version}_arm64.apk"
+          Copy-Item $apk $name
+          Write-Host "apk: $name ($((Get-Item $name).Length) bytes)"
+
+      # 哈希必须覆盖全部发布物，且在便携包与 APK 生成之后。
       - name: 生成校验和
         shell: pwsh
         run: |
           $files = @()
           $files += Get-ChildItem "src-tauri/target/release/bundle/nsis" -Filter *.exe
           $files += Get-ChildItem "Threadline_*_x64-portable.zip"
+          $files += Get-ChildItem "Threadline_*_arm64.apk"
           $files | ForEach-Object {
             $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
             "$hash  $($_.Name)"
@@ -168,5 +218,6 @@ jobs:
           files: |
             src-tauri/target/release/bundle/nsis/*.exe
             Threadline_*_x64-portable.zip
+            Threadline_*_arm64.apk
             SHA256SUMS.txt
           body_path: release-body.md

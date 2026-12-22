@@ -12,8 +12,8 @@ android {
         applicationId = "cn.zly.threadline"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.1.5"
+        versionCode = 7
+        versionName = "0.6.0"
 
         ndk {
             // 首发只发 arm64-v8a（设计「风险」节：四个 ABI 的 .so 会让 APK 太大）。
@@ -21,9 +21,21 @@ android {
         }
     }
 
+    signingConfigs {
+        create("release") {
+            // 公开签名密钥（决策 0007）：随仓库分发，只保证同包名版本可覆盖升级，
+            // 不作为来源防伪凭据。请勿把它当成秘密保管，也不要更换——换了老用户无法升级。
+            storeFile = file("../signing/threadline-release.keystore")
+            storePassword = "threadline-release"
+            keyAlias = "threadline"
+            keyPassword = "threadline-release"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 

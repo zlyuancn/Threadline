@@ -3,10 +3,11 @@
 **把远端的服务，变成你本机的一个端口或一个域名。**
 
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-lightgrey)](#从源码构建)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20Android%208%2B-lightgrey)](#从源码构建)
 [![Release](https://img.shields.io/github/v/release/zlyuancn/Threadline?include_prereleases&sort=semver)](https://github.com/zlyuancn/Threadline/releases)
 
 > 首次运行会被 SmartScreen 拦成「未知发布者」——安装包没有代码签名，点「更多信息 → 仍要运行」即可。请先用 `SHA256SUMS.txt` 核对文件。
+> 安卓端随同一个 Release 发布：`Threadline_x.y.z_arm64.apk`（仅 arm64-v8a，Android 8.0+）。
 
 ![Threadline 应用页](docs/images/apps.png)
 
@@ -38,6 +39,7 @@
 | **全局热键** | `Ctrl+Alt+T` 随时唤起面板，可改绑 |
 | **纯 TCP** | RDP / SSH / MySQL / Redis 都是纯端口转发，只是默认端口不同 |
 | **服务器管理** | 连上之后点「管理」看这台机器本身：CPU、内存、负载、磁盘、流量、磁盘 IO、Top 进程、容器汇总；终端、文件、防火墙等模块已留好位置 |
+| **安卓端** | 手机上的同一套 Rust 核心（`tl-core` 共享）：导入电脑导出的加密配置包（文件或扫二维码）、应用磁贴 / 隧道开关 / 设置三页、内置浏览器打开 `127.0.0.x` 回环地址并支持本地 HTTPS 终止、添加 / 编辑 / 删除应用转发、日志查看与导出。**限制**：只出 arm64-v8a 包、需 Android 8.0+；服务器与 SSH 隧道只能在电脑上建好后导入；手机端不做域名访问，只用 `127.0.0.x:<端口>`；同样只做 `-L` |
 
 只有本地转发（`-L`）。**不做**远程转发（`-R`）、**不做** SOCKS5（`-D`）。
 
@@ -58,6 +60,8 @@
 3. 首次连接会让你核对主机密钥指纹——**和终端里 `ssh` 显示的一致才点信任**。
 4. 点「新建转发」，远端填 `127.0.0.1:8123`（以 Home Assistant 为例），本机填 `127.0.0.1:8123`。
 5. 打开 <http://127.0.0.1:8123>。想用域名就再填一个「访问域名」——保存后若核心已有权限会自动写入 hosts，否则点横幅上的「写入 hosts」。
+
+**安卓端**：从 [Releases](https://github.com/zlyuancn/Threadline/releases) 下载 `Threadline_x.y.z_arm64.apk` 安装（需允许「安装未知来源应用」）。在电脑「设置 → 配置迁移」里「导出到文件」或「分享到局域网」，手机上打开 Threadline →「导入配置」选文件或扫二维码 → 自动/手动输入 32 位口令 → 预览差异并确认，回到「应用」页点磁贴即可用内置浏览器打开。旧版本机 debug 签名测试包需先卸载再装正式包。
 
 ---
 
@@ -175,6 +179,8 @@ cargo test --workspace                # 核心测试
 >
 > **单独跑 Agent 测试**要先准备两个编译期产物：`pnpm build`（生成 `dist/`）与 `scripts/bundle-sidecars.ps1`（生成 `binaries/tl-core-*.exe`），否则 `tauri-build` 会直接失败。`verify.ps1` 已经替你做了这两步。
 
+安卓端从源码构建（`android/` + `crates/tl-mobile`）：需要 JDK 17、Android SDK platform 35 / build-tools 35 / NDK `27.2.12479018`、`cargo-ndk 4.1.2`、Rust 目标 `aarch64-linux-android`；先 `cargo ndk -t arm64-v8a -o tmp/data/jniLibs build -p tl-mobile --release --lib`，再在 `android/` 下 `gradlew.bat :app:assembleRelease`（`verify.ps1` 会自动跑交叉编译与 Gradle 单测）。
+
 ---
 
 ## 常见问题
@@ -187,7 +193,9 @@ cargo test --workspace                # 核心测试
 
 **端口被占用？** 本机端口冲突时换一个，或点右侧骰子随机取一个空闲端口。
 
-**日志在哪？** `%PUBLIC%\Threadline\logs\agent.log`。核心日志暂未落盘，日志页可能显示为空。
+**日志在哪？** 核心日志 `%PUBLIC%\Threadline\logs\core-YYYY-MM-DD.log`（按本地日期，保留 7 天），助手日志 `agent.log`（按 1 MB 轮转保留 3 份）；「设置 → 日志」里可切换两个来源并一键导出。
+
+**Android 包怎么签名的？** 用仓库里公开的密钥（`android/signing/threadline-release.keystore`，口令见 `android/app/build.gradle.kts`）签名。它不是秘密，**只保证同包名版本能覆盖升级**，不能当作来源真伪凭据——请认准本仓库 Releases 下载并核对 `SHA256SUMS.txt`。密钥不会更换。
 
 **卸载后还剩什么？** 见上面「彻底卸载」的 5 步。
 
